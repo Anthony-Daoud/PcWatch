@@ -15,6 +15,3 @@ jobs:
       - run: go test ./... ; go build -trimpath -ldflags="-s -w" -o pcwatch.exe .
       - shell: powershell
         run: ./.github/windows-test.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: shots, path: shot-*.jpg, retention-days: 1 }

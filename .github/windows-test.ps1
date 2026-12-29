@@ -68,4 +68,5 @@ $c = $p.CPU; Start-Sleep 60; $p.Refresh(); "LOAD: cpu over 60s idle: $([math]::R
 [IO.File]::WriteAllText("$pwd\in.txt", "5`r`ny`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt" | Select-String 'Uninstalled|ERROR'
 "left over: data=$(Test-Path $data) service=$([bool](Get-Service PCWatch -ErrorAction SilentlyContinue))"
 '--- telegram'; Get-Content tg.log -Encoding UTF8
+Get-ChildItem shot-*.jpg | ForEach-Object { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks'); 'IMG-END' }
 exit 0
