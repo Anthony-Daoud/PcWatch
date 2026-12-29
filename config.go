@@ -21,6 +21,7 @@ type Config struct {
 	UseGameBar  bool     `json:"use_game_bar_list"`
 	NotifySleep bool     `json:"notify_sleep"`
 	AppCrashes  bool     `json:"notify_app_crashes"`
+	Commands    bool     `json:"commands"`
 	LowDiskGB   float64  `json:"low_disk_gb"`
 	CritDiskGB  float64  `json:"critical_disk_gb"`
 	APIBase     string   `json:"api_base,omitempty"`
@@ -28,7 +29,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	host, _ := os.Hostname()
-	return Config{PCName: host, UseGameBar: true, NotifySleep: true, AppCrashes: true,
+	return Config{PCName: host, UseGameBar: true, NotifySleep: true, AppCrashes: true, Commands: true,
 		LowDiskGB: 20, CritDiskGB: 5, GameFolders: []string{}, Games: []string{}, IgnoreExes: []string{}}
 }
 
@@ -49,11 +50,15 @@ func loadConfig(path string) (Config, error) {
 
 // State survives restarts.
 type State struct {
-	LastAlive time.Time      `json:"last_alive"`
-	LastBoot  time.Time      `json:"last_boot"`
-	Bookmark  string         `json:"bookmark"`
-	DiskLevel map[string]int `json:"disk_level"`
-	Pending   []string       `json:"pending"`
+	LastAlive  time.Time      `json:"last_alive"`
+	LastBoot   time.Time      `json:"last_boot"`
+	Bookmark   string         `json:"bookmark"`
+	DiskLevel  map[string]int `json:"disk_level"`
+	Pending    []string       `json:"pending"`
+	Offset     int            `json:"update_offset"`
+	MutedUntil time.Time      `json:"muted_until"`
+	Hidden     int            `json:"hidden_alerts"`
+	Playtime   history        `json:"playtime"`
 }
 
 func loadState(path string) State {
@@ -63,6 +68,9 @@ func loadState(path string) State {
 	}
 	if s.DiskLevel == nil {
 		s.DiskLevel = map[string]int{}
+	}
+	if s.Playtime == nil {
+		s.Playtime = history{}
 	}
 	return s
 }

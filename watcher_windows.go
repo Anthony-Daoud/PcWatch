@@ -25,6 +25,10 @@ type Watcher struct {
 	out          *Outbox
 	tg           *Telegram
 	shutdownSeen time.Time
+	planned      time.Time // when a shutdown requested over Telegram is due
+	plannedKind  string
+	tracker      gameTracker
+	pollKick     context.CancelFunc
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
 }
@@ -68,6 +72,15 @@ func (w *Watcher) stamp(text string, at time.Time) string {
 func (w *Watcher) notify(text string) { w.notifyAt(text, time.Now()) }
 func (w *Watcher) notifyAt(text string, at time.Time) {
 	logf("notify: %s", text)
+	w.mu.Lock()
+	muted := time.Now().Before(w.state.MutedUntil)
+	if muted {
+		w.state.Hidden++
+	}
+	w.mu.Unlock()
+	if muted {
+		return
+	}
 	w.out.Add(w.stamp(text, at))
 }
 
@@ -82,7 +95,7 @@ func (w *Watcher) Start() {
 			w.notifyAt("🟢 PC is on", boot)
 		}
 	}
-	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat} {
+	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands} {
 		w.wg.Add(1)
 		go func() { defer w.wg.Done(); f(ctx) }()
 	}
@@ -91,7 +104,13 @@ func (w *Watcher) Start() {
 // Stop ends the watchers and gives unsent messages up to 6 seconds.
 func (w *Watcher) Stop(shuttingDown bool) {
 	if shuttingDown && !w.recentShutdown() {
-		w.notify("🔴 PC is shutting down")
+		w.mu.Lock()
+		text := "🔴 PC is shutting down"
+		if w.isPlanned() {
+			text = w.plannedKind
+		}
+		w.mu.Unlock()
+		w.notify(text)
 	}
 	w.cancel()
 	done := make(chan struct{})
@@ -126,7 +145,11 @@ func (w *Watcher) Resume() {
 	w.mu.Lock()
 	wasShutdown := !w.shutdownSeen.IsZero()
 	w.shutdownSeen = time.Time{}
+	kick := w.pollKick
 	w.mu.Unlock()
+	if kick != nil {
+		kick() // the old connection is dead after sleep
+	}
 	if wasShutdown {
 		w.notify("🟢 PC is on")
 	} else if w.config().NotifySleep {
@@ -172,29 +195,18 @@ func (w *Watcher) reloadConfig() {
 	logf("config reloaded")
 }
 
+// isPlanned needs w.mu held.
+func (w *Watcher) isPlanned() bool {
+	return !w.planned.IsZero() && time.Now().Before(w.planned.Add(2*time.Minute))
+}
+
 // ---- disks ----
 
 func (w *Watcher) watchDisks(ctx context.Context) {
 	every(ctx, 5*time.Minute, func() {
-		mask, err := windows.GetLogicalDrives()
-		if err != nil {
-			logf("listing drives: %v", err)
-			return
-		}
 		cfg := w.config()
-		for i := 0; i < 26; i++ {
-			if mask&(1<<i) == 0 {
-				continue
-			}
-			root := string(rune('A'+i)) + `:\`
-			p, _ := windows.UTF16PtrFromString(root)
-			if windows.GetDriveType(p) != windows.DRIVE_FIXED {
-				continue
-			}
-			var free, total uint64
-			if windows.GetDiskFreeSpaceEx(p, nil, &total, &free) != nil || total == 0 {
-				continue
-			}
+		for _, d := range fixedDrives() {
+			root, free, total := d.root, d.free, d.total
 			w.mu.Lock()
 			prev := w.state.DiskLevel[root]
 			w.mu.Unlock()
@@ -308,7 +320,7 @@ func gameBarList() map[string]bool {
 
 func (w *Watcher) watchGames(ctx context.Context) {
 	cache := map[uint32]cachedProc{}
-	var tracker gameTracker
+	last := time.Now()
 	var bar map[string]bool
 	var barAt time.Time
 	every(ctx, 5*time.Second, func() {
@@ -322,7 +334,16 @@ func (w *Watcher) watchGames(ctx context.Context) {
 			return
 		}
 		match := func(exe string) (string, string, bool) { return matchGame(exe, cfg, bar) }
-		for _, m := range tracker.update(procs, match, time.Now()) {
+		now := time.Now()
+		w.mu.Lock()
+		msgs := w.tracker.update(procs, match, now)
+		// Counting only short gaps keeps sleep out of the total.
+		if gap := now.Sub(last); gap > 0 && gap < 30*time.Second {
+			w.state.Playtime.add(w.tracker.titles(), gap, now)
+		}
+		w.mu.Unlock()
+		last = now
+		for _, m := range msgs {
 			w.notify(m)
 		}
 	})
@@ -470,8 +491,14 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 		// Logged the moment a shutdown or restart is requested, while the network is still up.
 		if time.Since(at) < time.Minute {
 			w.mu.Lock()
-			w.shutdownSeen = time.Now()
+			planned := w.isPlanned()
+			if !planned {
+				w.shutdownSeen = time.Now()
+			}
 			w.mu.Unlock()
+			if planned {
+				return // asked for over Telegram: reported when it really happens
+			}
 			w.notifyAt(shutdownText(e), at)
 		}
 		return
