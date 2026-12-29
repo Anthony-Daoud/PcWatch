@@ -14,6 +14,7 @@ const defaultAPIBase = "https://api.telegram.org"
 type Config struct {
 	BotToken    string   `json:"bot_token"`
 	ChatID      int64    `json:"chat_id"`
+	Password    string   `json:"password_hash"` // set with menu option 6
 	PCName      string   `json:"pc_name"`
 	GameFolders []string `json:"game_folders"` // each subfolder is one game
 	Games       []string `json:"games"`        // one game: its folder, or its .exe
