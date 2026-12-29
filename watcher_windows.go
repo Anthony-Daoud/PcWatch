@@ -1,0 +1,494 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+type Watcher struct {
+	cfgPath, statePath string
+
+	mu       sync.Mutex
+	cfg      Config
+	state    State
+	cfgMTime time.Time
+
+	prevAlive    time.Time
+	out          *Outbox
+	tg           *Telegram
+	shutdownSeen time.Time
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+}
+
+func newWatcher(cfgPath, statePath string) (*Watcher, error) {
+	cfg, err := loadConfig(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	w := &Watcher{cfgPath: cfgPath, statePath: statePath, cfg: cfg, state: loadState(statePath)}
+	if fi, err := os.Stat(cfgPath); err == nil {
+		w.cfgMTime = fi.ModTime()
+	}
+	w.prevAlive = w.state.LastAlive
+	w.tg = newTelegram(cfg)
+	w.out = newOutbox(w.tg, w.state.Pending, func(p []string) {
+		w.updateState(func(s *State) { s.Pending = p })
+	})
+	return w, nil
+}
+
+func (w *Watcher) config() Config {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cfg
+}
+
+func (w *Watcher) updateState(f func(*State)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f(&w.state)
+	if err := writeJSON(w.statePath, w.state); err != nil {
+		logf("saving state: %v", err)
+	}
+}
+
+func (w *Watcher) stamp(text string, at time.Time) string {
+	return fmt.Sprintf("[%s] %s\n%s", w.config().PCName, text, at.Local().Format("02 Jan 15:04:05"))
+}
+
+func (w *Watcher) notify(text string) { w.notifyAt(text, time.Now()) }
+func (w *Watcher) notifyAt(text string, at time.Time) {
+	logf("notify: %s", text)
+	w.out.Add(w.stamp(text, at))
+}
+
+func (w *Watcher) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	// Only a recent boot counts as "PC on", not a restart of the service.
+	if up := windows.DurationSinceBoot(); up < 10*time.Minute {
+		boot := time.Now().Add(-up)
+		if d := boot.Sub(w.state.LastBoot).Abs(); d > time.Minute { // this boot isn't announced yet
+			w.updateState(func(s *State) { s.LastBoot = boot })
+			w.notifyAt("🟢 PC is on", boot)
+		}
+	}
+	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat} {
+		w.wg.Add(1)
+		go func() { defer w.wg.Done(); f(ctx) }()
+	}
+}
+
+// Stop ends the watchers and gives unsent messages up to 6 seconds.
+func (w *Watcher) Stop(shuttingDown bool) {
+	if shuttingDown && !w.recentShutdown() {
+		w.notify("🔴 PC is shutting down")
+	}
+	w.cancel()
+	done := make(chan struct{})
+	go func() { w.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	if err := w.out.drain(ctx); err != nil {
+		logf("unsent messages are kept for the next start: %v", err)
+	}
+	w.updateState(func(s *State) { s.Pending = w.out.snapshot(); s.LastAlive = time.Now() })
+}
+
+func (w *Watcher) recentShutdown() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return time.Since(w.shutdownSeen) < 5*time.Minute
+}
+
+// Suspend covers sleep, hibernate and Fast Startup shutdowns (which hibernate services).
+func (w *Watcher) Suspend() {
+	if !w.recentShutdown() && w.config().NotifySleep {
+		w.notify("🌙 PC is going to sleep")
+	}
+	w.updateState(func(s *State) { s.Pending = w.out.snapshot(); s.LastAlive = time.Now() })
+}
+
+func (w *Watcher) Resume() {
+	w.mu.Lock()
+	wasShutdown := !w.shutdownSeen.IsZero()
+	w.shutdownSeen = time.Time{}
+	w.mu.Unlock()
+	if wasShutdown {
+		w.notify("🟢 PC is on")
+	} else if w.config().NotifySleep {
+		w.notify("☀️ PC woke up")
+	}
+}
+
+func every(ctx context.Context, d time.Duration, f func()) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		f()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (w *Watcher) heartbeat(ctx context.Context) {
+	every(ctx, time.Minute, func() {
+		w.updateState(func(s *State) { s.LastAlive = time.Now() })
+		w.reloadConfig()
+	})
+}
+
+// reloadConfig picks up edits. A changed token or chat needs a service restart.
+func (w *Watcher) reloadConfig() {
+	fi, err := os.Stat(w.cfgPath)
+	if err != nil || fi.ModTime().Equal(w.cfgMTime) {
+		return
+	}
+	w.cfgMTime = fi.ModTime()
+	c, err := loadConfig(w.cfgPath)
+	if err != nil {
+		logf("config not reloaded: %v", err)
+		return
+	}
+	w.mu.Lock()
+	w.cfg = c
+	w.mu.Unlock()
+	logf("config reloaded")
+}
+
+// ---- disks ----
+
+func (w *Watcher) watchDisks(ctx context.Context) {
+	every(ctx, 5*time.Minute, func() {
+		mask, err := windows.GetLogicalDrives()
+		if err != nil {
+			logf("listing drives: %v", err)
+			return
+		}
+		cfg := w.config()
+		for i := 0; i < 26; i++ {
+			if mask&(1<<i) == 0 {
+				continue
+			}
+			root := string(rune('A'+i)) + `:\`
+			p, _ := windows.UTF16PtrFromString(root)
+			if windows.GetDriveType(p) != windows.DRIVE_FIXED {
+				continue
+			}
+			var free, total uint64
+			if windows.GetDiskFreeSpaceEx(p, nil, &total, &free) != nil || total == 0 {
+				continue
+			}
+			w.mu.Lock()
+			prev := w.state.DiskLevel[root]
+			w.mu.Unlock()
+			lvl := diskLevel(prev, free, total, cfg.LowDiskGB, cfg.CritDiskGB)
+			if lvl == prev {
+				continue
+			}
+			w.updateState(func(s *State) { s.DiskLevel[root] = lvl })
+			if lvl > prev {
+				icon, word := "🟠", "Low storage"
+				if lvl == diskCritical {
+					icon, word = "🔴", "Storage almost full"
+				}
+				w.notify(fmt.Sprintf("%s %s on %s %.1f GB free of %.0f GB", icon, word, root[:2],
+					float64(free)/(1<<30), float64(total)/(1<<30)))
+			}
+		}
+	})
+}
+
+// ---- games ----
+
+type cachedProc struct {
+	name string
+	proc proc
+}
+
+func processInfo(pid uint32) (p proc, ok bool) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return p, false
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return p, false
+	}
+	p.exe = windows.UTF16ToString(buf[:n])
+	var c, e, k, u windows.Filetime
+	if windows.GetProcessTimes(h, &c, &e, &k, &u) == nil {
+		p.started = time.Unix(0, c.Nanoseconds())
+	}
+	return p, true
+}
+
+// listProcs opens only processes that are new since the last poll, so a poll is cheap.
+func listProcs(cache map[uint32]cachedProc) ([]proc, error) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(snap)
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	alive := map[uint32]bool{}
+	var out []proc
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		pid, name := pe.ProcessID, windows.UTF16ToString(pe.ExeFile[:])
+		alive[pid] = true
+		c, hit := cache[pid]
+		if !hit || c.name != name {
+			p, _ := processInfo(pid)
+			c = cachedProc{name, p}
+			cache[pid] = c
+		}
+		if c.proc.exe != "" {
+			out = append(out, c.proc)
+		}
+	}
+	for pid := range cache {
+		if !alive[pid] {
+			delete(cache, pid)
+		}
+	}
+	return out, nil
+}
+
+// gameBarList reads the .exe paths Windows Game Bar has recognised as games,
+// for every signed-in user.
+func gameBarList() map[string]bool {
+	list := map[string]bool{}
+	users, err := registry.USERS.ReadSubKeyNames(-1)
+	if err != nil {
+		return list
+	}
+	for _, sid := range users {
+		if strings.HasSuffix(sid, "_Classes") {
+			continue
+		}
+		base := sid + `\System\GameConfigStore\Children`
+		k, err := registry.OpenKey(registry.USERS, base, registry.ENUMERATE_SUB_KEYS)
+		if err != nil {
+			continue
+		}
+		ids, _ := k.ReadSubKeyNames(-1)
+		k.Close()
+		for _, id := range ids {
+			g, err := registry.OpenKey(registry.USERS, base+`\`+id, registry.QUERY_VALUE)
+			if err != nil {
+				continue
+			}
+			if p, _, err := g.GetStringValue("MatchedExeFullPath"); err == nil && p != "" {
+				list[norm(p)] = true
+			}
+			g.Close()
+		}
+	}
+	return list
+}
+
+func (w *Watcher) watchGames(ctx context.Context) {
+	cache := map[uint32]cachedProc{}
+	var tracker gameTracker
+	var bar map[string]bool
+	var barAt time.Time
+	every(ctx, 5*time.Second, func() {
+		cfg := w.config()
+		if cfg.UseGameBar && time.Since(barAt) > 30*time.Second {
+			bar, barAt = gameBarList(), time.Now()
+		}
+		procs, err := listProcs(cache)
+		if err != nil {
+			logf("listing processes: %v", err)
+			return
+		}
+		match := func(exe string) (string, string, bool) { return matchGame(exe, cfg, bar) }
+		for _, m := range tracker.update(procs, match, time.Now()) {
+			w.notify(m)
+		}
+	})
+}
+
+// ---- event log ----
+
+var (
+	wevtapi        = windows.NewLazySystemDLL("wevtapi.dll")
+	evtSubscribe   = wevtapi.NewProc("EvtSubscribe")
+	evtNext        = wevtapi.NewProc("EvtNext")
+	evtRender      = wevtapi.NewProc("EvtRender")
+	evtClose       = wevtapi.NewProc("EvtClose")
+	evtNewBookmark = wevtapi.NewProc("EvtCreateBookmark")
+	evtSetBookmark = wevtapi.NewProc("EvtUpdateBookmark")
+)
+
+const (
+	subToFuture      = 1
+	subAfterBookmark = 3
+	renderXML        = 1
+	renderBookmark   = 2
+)
+
+func renderEvt(h uintptr, kind uintptr) (string, error) {
+	buf := make([]uint16, 8192)
+	for {
+		var used, props uint32
+		r, _, err := evtRender.Call(0, h, kind, uintptr(len(buf)*2), uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&props)))
+		if r != 0 {
+			return windows.UTF16ToString(buf), nil
+		}
+		if err == windows.ERROR_INSUFFICIENT_BUFFER && int(used) > len(buf)*2 {
+			buf = make([]uint16, used/2+1)
+			continue
+		}
+		return "", err
+	}
+}
+
+func (w *Watcher) watchEvents(ctx context.Context) {
+	lim := newLimiter(10 * time.Minute)
+	for ctx.Err() == nil {
+		if err := w.eventLoop(ctx, lim); err != nil {
+			logf("event log watcher: %v (retrying in 1 min)", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+func (w *Watcher) eventLoop(ctx context.Context, lim *limiter) error {
+	if err := evtSubscribe.Find(); err != nil {
+		return err
+	}
+	signal, err := windows.CreateEvent(nil, 1, 1, nil)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(signal)
+	query, _ := windows.UTF16PtrFromString(eventQuery)
+
+	w.mu.Lock()
+	saved := w.state.Bookmark
+	w.mu.Unlock()
+	subscribe := func(bm uintptr, flag uintptr) (uintptr, error) {
+		r, _, err := evtSubscribe.Call(0, uintptr(signal), 0, uintptr(unsafe.Pointer(query)), bm, 0, 0, flag)
+		if r == 0 {
+			return 0, fmt.Errorf("EvtSubscribe: %w", err)
+		}
+		return r, nil
+	}
+	var bookmark, sub uintptr
+	if saved != "" {
+		p, _ := windows.UTF16PtrFromString(saved)
+		if bookmark, _, _ = evtNewBookmark.Call(uintptr(unsafe.Pointer(p))); bookmark != 0 {
+			if sub, err = subscribe(bookmark, subAfterBookmark); err != nil {
+				logf("saved position not usable: %v", err)
+				evtClose.Call(bookmark)
+				bookmark = 0
+			}
+		}
+	}
+	if sub == 0 {
+		if sub, err = subscribe(0, subToFuture); err != nil {
+			return err
+		}
+	}
+	defer evtClose.Call(sub)
+	if bookmark == 0 {
+		if bookmark, _, err = evtNewBookmark.Call(0); bookmark == 0 {
+			return fmt.Errorf("EvtCreateBookmark: %w", err)
+		}
+	}
+	defer evtClose.Call(bookmark)
+	logf("event log watcher is running")
+
+	for ctx.Err() == nil {
+		r, err := windows.WaitForSingleObject(signal, 1000)
+		if err != nil {
+			return err
+		}
+		if r == uint32(windows.WAIT_TIMEOUT) {
+			continue
+		}
+		windows.ResetEvent(signal)
+		for {
+			var hs [16]uintptr
+			var n uint32
+			ok, _, err := evtNext.Call(sub, uintptr(len(hs)), uintptr(unsafe.Pointer(&hs[0])), 0, 0, uintptr(unsafe.Pointer(&n)))
+			if ok == 0 {
+				if err == windows.ERROR_NO_MORE_ITEMS {
+					break
+				}
+				return fmt.Errorf("EvtNext: %w", err)
+			}
+			for _, h := range hs[:n] {
+				if x, err := renderEvt(h, renderXML); err != nil {
+					logf("reading event: %v", err)
+				} else {
+					w.handleEvent(x, lim)
+				}
+				evtSetBookmark.Call(bookmark, h)
+				evtClose.Call(h)
+			}
+			if x, err := renderEvt(bookmark, renderBookmark); err == nil {
+				w.updateState(func(s *State) { s.Bookmark = x })
+			}
+		}
+	}
+	return nil
+}
+
+func (w *Watcher) handleEvent(xml string, lim *limiter) {
+	e, err := parseEvent(xml)
+	if err != nil {
+		logf("parsing event: %v", err)
+		return
+	}
+	at := e.time()
+	if e.System.Provider.Name == "User32" {
+		// Logged the moment a shutdown or restart is requested, while the network is still up.
+		if time.Since(at) < time.Minute {
+			w.mu.Lock()
+			w.shutdownSeen = time.Now()
+			w.mu.Unlock()
+			w.notifyAt(shutdownText(e), at)
+		}
+		return
+	}
+	if e.System.Provider.Name == "Application Error" && !w.config().AppCrashes {
+		return
+	}
+	msg, key := describeEvent(e, w.prevAlive)
+	if msg == "" {
+		return
+	}
+	ok, hidden := lim.allow(key, time.Now())
+	if !ok {
+		return
+	}
+	if hidden > 0 {
+		msg += fmt.Sprintf(" (+%d similar since the last alert)", hidden)
+	}
+	w.notifyAt(msg, at)
+}
