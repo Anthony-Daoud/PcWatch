@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -163,6 +164,17 @@ func (g *gameTracker) update(procs []proc, match func(string) (string, string, b
 	}
 	g.primed = true
 	return msgs
+}
+
+// titles lists what is open right now, sorted.
+func (g *gameTracker) titles() (out []string) {
+	for _, s := range g.open {
+		if s.missing == 0 {
+			out = append(out, s.title)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func humanDur(d time.Duration) string {

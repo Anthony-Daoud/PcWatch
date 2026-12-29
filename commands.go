@@ -1,0 +1,409 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const commandTTL = time.Minute // older commands and unanswered confirmations are ignored
+
+// Actions is what the bot can do to the PC. Tests replace it with fakes.
+type Actions struct {
+	Status, Load, Top, Games func() string
+	Playtime                 func(days int) string
+	Mute                     func(d time.Duration) string // 0 turns alerts back on
+	Lock                     func() error
+	Power                    func(restart bool, delay time.Duration) error
+	Cancel                   func() error
+}
+
+type update struct {
+	ID      int      `json:"update_id"`
+	Message *message `json:"message"`
+	Button  *struct {
+		ID      string   `json:"id"`
+		From    user     `json:"from"`
+		Data    string   `json:"data"`
+		Message *message `json:"message"`
+	} `json:"callback_query"`
+}
+
+type user struct {
+	ID int64 `json:"id"`
+}
+
+type message struct {
+	ID   int    `json:"message_id"`
+	From user   `json:"from"`
+	Date int64  `json:"date"`
+	Chat user   `json:"chat"`
+	Text string `json:"text"`
+}
+
+type confirmation struct {
+	restart bool
+	delay   time.Duration
+	asked   time.Time
+}
+
+type Bot struct {
+	tg         *Telegram
+	act        Actions
+	offset     int
+	saveOffset func(int)
+	pending    map[string]confirmation
+	seq        int64
+	registered bool
+}
+
+func newBot(tg *Telegram, act Actions, offset int, saveOffset func(int)) *Bot {
+	return &Bot{tg: tg, act: act, offset: offset, saveOffset: saveOffset, pending: map[string]confirmation{}, seq: time.Now().UnixNano()}
+}
+
+var menuCommands = [][2]string{
+	{"status", "Uptime, storage and open games"},
+	{"load", "CPU, RAM, GPU, disk, network and temperatures"},
+	{"top", "Heaviest programs right now"},
+	{"games", "Games open now"},
+	{"playtime", "Hours per game, e.g. /playtime 30"},
+	{"mute", "Pause alerts, e.g. /mute 2h"},
+	{"unmute", "Turn alerts back on"},
+	{"lock", "Lock the PC"},
+	{"shutdown", "Shut down, e.g. /shutdown 30 for minutes"},
+	{"restart", "Restart, e.g. /restart 10 for minutes"},
+	{"cancel", "Cancel a pending shutdown or restart"},
+}
+
+func helpText() string {
+	var b strings.Builder
+	for _, c := range menuCommands {
+		fmt.Fprintf(&b, "/%s - %s\n", c[0], c[1])
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// Poll waits for new messages (one idle connection, no busy loop) and handles them.
+func (b *Bot) Poll(ctx context.Context) error {
+	if !b.registered {
+		var list []map[string]string
+		for _, c := range menuCommands {
+			list = append(list, map[string]string{"command": c[0], "description": c[1]})
+		}
+		if err := b.tg.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil); err != nil {
+			return err
+		}
+		b.registered = true
+	}
+	var ups []update
+	hdr, err := b.tg.do(ctx, b.tg.poller, "getUpdates", map[string]any{
+		"offset": b.offset, "timeout": 50, "allowed_updates": []string{"message", "callback_query"}}, &ups)
+	if err != nil {
+		return err
+	}
+	// Telegram's clock, because the PC's own can be wrong right after boot.
+	now := time.Now()
+	if t, err := http.ParseTime(hdr.Get("Date")); err == nil {
+		now = t
+	}
+	for _, u := range ups {
+		if u.ID < b.offset {
+			continue
+		}
+		// Saved before acting: a /restart must never run again after the reboot.
+		b.offset = u.ID + 1
+		b.saveOffset(b.offset)
+		b.handle(ctx, u, now)
+	}
+	return nil
+}
+
+// allowed needs both to match, so nobody else can use the bot, groups included.
+func (b *Bot) allowed(from, chat int64) bool { return from == b.tg.chatID && chat == b.tg.chatID }
+
+func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
+	switch {
+	case u.Button != nil:
+		q := u.Button
+		if q.Message == nil || !b.allowed(q.From.ID, q.Message.Chat.ID) {
+			logf("ignored a button press from another account")
+			return
+		}
+		_ = b.tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": q.ID}, nil)
+		text := b.confirm(q.Data, time.Now())
+		err := b.tg.call(ctx, "editMessageText", map[string]any{"chat_id": b.tg.chatID, "message_id": q.Message.ID, "text": text}, nil)
+		if err != nil {
+			logf("reply failed: %v", err)
+		}
+	case u.Message != nil:
+		m := u.Message
+		if !b.allowed(m.From.ID, m.Chat.ID) {
+			logf("ignored a message from another account")
+			return
+		}
+		if !strings.HasPrefix(m.Text, "/") {
+			return
+		}
+		if age := now.Sub(time.Unix(m.Date, 0)); age > commandTTL {
+			b.reply(ctx, fmt.Sprintf("Ignored %s: it was sent %s ago, while the PC was unreachable.", strings.Fields(m.Text)[0], humanDur(age)), nil)
+			return
+		}
+		text, buttons := b.run(m.Text, time.Now())
+		b.reply(ctx, text, buttons)
+	}
+}
+
+func (b *Bot) reply(ctx context.Context, text string, markup any) {
+	p := map[string]any{"chat_id": b.tg.chatID, "text": text}
+	if markup != nil {
+		p["reply_markup"] = markup
+	}
+	if err := b.tg.call(ctx, "sendMessage", p, nil); err != nil {
+		logf("reply failed: %v", err)
+	}
+}
+
+func (b *Bot) run(text string, now time.Time) (string, any) {
+	f := strings.Fields(text)
+	cmd, _, _ := strings.Cut(strings.ToLower(f[0]), "@") // "/load@my_bot"
+	arg := strings.ToLower(strings.Join(f[1:], ""))
+	logf("command: %s %s", cmd, arg)
+	done := func(ok string, err error) (string, any) {
+		if err != nil {
+			return "❌ " + err.Error(), nil
+		}
+		return ok, nil
+	}
+	switch cmd {
+	case "/status":
+		return b.act.Status(), nil
+	case "/load":
+		return b.act.Load(), nil
+	case "/top":
+		return b.act.Top(), nil
+	case "/games":
+		return b.act.Games(), nil
+	case "/playtime":
+		days := 7
+		if arg != "" {
+			n, err := strconv.Atoi(strings.TrimSuffix(arg, "d"))
+			if err != nil || n < 1 || n > historyDays {
+				return fmt.Sprintf("Use a number of days from 1 to %d, e.g. /playtime 30", historyDays), nil
+			}
+			days = n
+		}
+		return b.act.Playtime(days), nil
+	case "/mute":
+		d := time.Hour
+		if arg != "" {
+			var err error
+			if d, err = parseDelay(arg, 7*24*time.Hour); err != nil || d == 0 {
+				return "Use a time up to 7 days, e.g. /mute 30m or /mute 2h", nil
+			}
+		}
+		return b.act.Mute(d), nil
+	case "/unmute":
+		return b.act.Mute(0), nil
+	case "/lock":
+		return done("🔒 Locked", b.act.Lock())
+	case "/cancel":
+		b.pending = map[string]confirmation{}
+		return done("✅ Cancelled", b.act.Cancel())
+	case "/shutdown", "/restart":
+		d, err := parseDelay(arg, 24*time.Hour)
+		if err != nil {
+			return "Use a time up to 24 hours, e.g. " + cmd + " 30 or " + cmd + " 2h", nil
+		}
+		b.seq++
+		id := strconv.FormatInt(b.seq, 36)
+		b.pending = map[string]confirmation{id: {cmd == "/restart", d, now}} // only the newest counts
+		return powerVerb(cmd == "/restart") + " the PC " + when(d) + "? Unsaved work will be lost.",
+			map[string]any{"inline_keyboard": [][]map[string]string{{
+				{"text": "Yes, " + strings.ToLower(powerVerb(cmd == "/restart")), "callback_data": "ok:" + id},
+				{"text": "No", "callback_data": "no:" + id}}}}
+	}
+	return helpText(), nil
+}
+
+func (b *Bot) confirm(data string, now time.Time) string {
+	answer, id, _ := strings.Cut(data, ":")
+	c, ok := b.pending[id]
+	delete(b.pending, id)
+	switch {
+	case !ok || now.Sub(c.asked) > commandTTL:
+		return "This request expired. Send the command again."
+	case answer != "ok":
+		return "Not doing it."
+	}
+	if err := b.act.Power(c.restart, c.delay); err != nil {
+		return "❌ " + err.Error()
+	}
+	return "⏻ " + powerVerb(c.restart) + " " + when(c.delay) + ". Send /cancel to stop it."
+}
+
+func powerVerb(restart bool) string {
+	if restart {
+		return "Restart"
+	}
+	return "Shut down"
+}
+
+func when(d time.Duration) string {
+	if d == 0 {
+		return "in 10 seconds"
+	}
+	return "in " + humanDur(d)
+}
+
+// parseDelay reads "", "30" (minutes), "45m", "2h", "1d" or "1h30m".
+func parseDelay(s string, limit time.Duration) (time.Duration, error) {
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "minutes"), "min")
+	if s == "" {
+		return 0, nil
+	}
+	var d time.Duration
+	if n, err := strconv.Atoi(s); err == nil {
+		if n < 0 || n > 1_000_000 {
+			return 0, errors.New("out of range")
+		}
+		d = time.Duration(n) * time.Minute
+	} else if n, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil && n >= 0 && n < 1000 {
+		d = time.Duration(n) * 24 * time.Hour
+	} else if d, err = time.ParseDuration(s); err != nil {
+		return 0, err
+	}
+	if d < 0 || d > limit || (d > 0 && d < time.Minute) {
+		return 0, errors.New("out of range")
+	}
+	return d, nil
+}
+
+// ---- play time ----
+
+const historyDays = 60
+
+type history map[string]map[string]float64 // day -> game -> seconds
+
+func day(t time.Time) string { return t.Local().Format("2006-01-02") }
+
+func (h history) add(titles []string, d time.Duration, now time.Time) {
+	if len(titles) == 0 {
+		return
+	}
+	k := day(now)
+	if h[k] == nil {
+		h[k] = map[string]float64{}
+		oldest := day(now.AddDate(0, 0, -historyDays))
+		for old := range h {
+			if old < oldest {
+				delete(h, old)
+			}
+		}
+	}
+	for _, t := range titles {
+		h[k][t] += d.Seconds()
+	}
+}
+
+func (h history) report(days int, now time.Time) string {
+	from := day(now.AddDate(0, 0, 1-days))
+	sum, total := map[string]float64{}, 0.0
+	for d, games := range h {
+		if d < from {
+			continue
+		}
+		for g, s := range games {
+			sum[g] += s
+			total += s
+		}
+	}
+	span := fmt.Sprintf("the last %d days", days)
+	if days == 1 {
+		span = "today"
+	}
+	if len(sum) == 0 {
+		return "No games played in " + span + "."
+	}
+	names := make([]string, 0, len(sum))
+	for g := range sum {
+		names = append(names, g)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if sum[names[i]] != sum[names[j]] {
+			return sum[names[i]] > sum[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	secs := func(s float64) string { return humanDur(time.Duration(s * float64(time.Second))) }
+	out := "🎮 Play time, " + span + ": " + secs(total)
+	for i, g := range names {
+		if i == 15 {
+			out += fmt.Sprintf("\n…and %d more", len(names)-15)
+			break
+		}
+		out += "\n" + g + ": " + secs(sum[g])
+	}
+	return out
+}
+
+// ---- program usage ----
+
+type usage struct {
+	name     string
+	cpu      float64 // percent of the whole CPU, like Task Manager
+	memBytes uint64
+}
+
+func topText(list []usage) string {
+	part := func(title string, less func(a, b usage) bool, f func(usage) string) string {
+		s := append([]usage(nil), list...)
+		sort.SliceStable(s, func(i, j int) bool { return less(s[i], s[j]) })
+		out := title
+		for _, u := range s[:min(5, len(s))] {
+			out += "\n" + trimExe(u.name) + ": " + f(u)
+		}
+		return out
+	}
+	return part("🔥 CPU", func(a, b usage) bool { return a.cpu > b.cpu }, func(u usage) string { return fmt.Sprintf("%.1f%%", u.cpu) }) +
+		"\n\n" + part("🧠 RAM", func(a, b usage) bool { return a.memBytes > b.memBytes }, func(u usage) string { return sizeText(u.memBytes) })
+}
+
+func sizeText(b uint64) string {
+	if b >= 1<<30 {
+		return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
+	}
+	return fmt.Sprintf("%.0f MB", float64(b)/(1<<20))
+}
+
+// gpuText turns one line of nvidia-smi CSV into text. Fields a card can't report are skipped.
+func gpuText(line string) string {
+	f := strings.Split(line, ",")
+	if len(f) < 6 {
+		return ""
+	}
+	num := func(i int) (float64, bool) {
+		v, err := strconv.ParseFloat(strings.TrimSpace(f[i]), 64)
+		return v, err == nil
+	}
+	var p []string
+	if v, ok := num(1); ok {
+		p = append(p, fmt.Sprintf("%.0f%%", v))
+	}
+	if v, ok := num(2); ok {
+		p = append(p, fmt.Sprintf("%.0f°C", v))
+	}
+	used, ok1 := num(3)
+	total, ok2 := num(4)
+	if ok1 && ok2 {
+		p = append(p, fmt.Sprintf("VRAM %.1f/%.1f GB", used/1024, total/1024))
+	}
+	if v, ok := num(5); ok {
+		p = append(p, fmt.Sprintf("%.0f W", v))
+	}
+	return "GPU: " + strings.Join(p, ", ") + " (" + strings.TrimSpace(f[0]) + ")"
+}

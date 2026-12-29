@@ -16,6 +16,7 @@ type Telegram struct {
 	base, token string
 	chatID      int64
 	client      *http.Client
+	poller      *http.Client // longer timeout, for getUpdates
 }
 
 func newTelegram(c Config) *Telegram {
@@ -27,7 +28,8 @@ func newTelegram(c Config) *Telegram {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DisableKeepAlives = true
 	return &Telegram{base: base, token: c.BotToken, chatID: c.ChatID,
-		client: &http.Client{Timeout: 15 * time.Second, Transport: t}}
+		client: &http.Client{Timeout: 15 * time.Second, Transport: t},
+		poller: &http.Client{Timeout: 70 * time.Second, Transport: t}}
 }
 
 type apiError struct {
@@ -39,23 +41,28 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("telegram: %d %s", e.Code, e.Desc) }
 
 func (t *Telegram) call(ctx context.Context, method string, params, out any) error {
+	_, err := t.do(ctx, t.client, method, params, out)
+	return err
+}
+
+func (t *Telegram) do(ctx context.Context, client *http.Client, method string, params, out any) (http.Header, error) {
 	body, err := json.Marshal(params)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.base+"/bot"+t.token+"/"+method, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("telegram: the bot token contains invalid characters")
+		return nil, errors.New("telegram: the bot token contains invalid characters")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := t.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		// url.Error prints the full URL, which contains the token. Never log it.
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return fmt.Errorf("telegram: %w", err)
+		return nil, fmt.Errorf("telegram: %w", err)
 	}
 	defer resp.Body.Close()
 	var r struct {
@@ -67,15 +74,15 @@ func (t *Telegram) call(ctx context.Context, method string, params, out any) err
 		} `json:"parameters"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return fmt.Errorf("telegram: HTTP %d with an unreadable body", resp.StatusCode)
+		return nil, fmt.Errorf("telegram: HTTP %d with an unreadable body", resp.StatusCode)
 	}
 	if !r.OK {
-		return &apiError{resp.StatusCode, r.Description, time.Duration(r.Parameters.RetryAfter) * time.Second}
+		return nil, &apiError{resp.StatusCode, r.Description, time.Duration(r.Parameters.RetryAfter) * time.Second}
 	}
 	if out != nil {
-		return json.Unmarshal(r.Result, out)
+		return resp.Header, json.Unmarshal(r.Result, out)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 func (t *Telegram) Send(ctx context.Context, text string) error {
