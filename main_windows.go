@@ -49,6 +49,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "shot" { // started by /screenshot
+		os.Exit(shotHelper())
+	}
 	if len(os.Args) > 1 && os.Args[1] == "run" { // foreground mode, for debugging
 		w, err := newWatcher(cfgFile, stFile)
 		if err != nil {

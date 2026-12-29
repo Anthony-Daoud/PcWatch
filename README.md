@@ -19,6 +19,7 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/top` | Heaviest programs by CPU and RAM |
 | `/games`, `/playtime 30` | Games open now; hours per game over some days (default 7, up to 60) |
 | `/mute 2h`, `/unmute` | Pause alerts (default 1 hour). Hidden alerts are counted, not sent later |
+| `/screenshot` | One picture per monitor. Doesn't work while the PC is locked |
 | `/lock` | Lock the PC |
 | `/shutdown 30`, `/restart 30` | After a delay in minutes, or 10 seconds without one. Asks for confirmation |
 | `/cancel` | Stop a pending shutdown or restart |

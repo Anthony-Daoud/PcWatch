@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -50,11 +52,30 @@ func (t *Telegram) do(ctx context.Context, client *http.Client, method string, p
 	if err != nil {
 		return nil, err
 	}
+	return t.post(ctx, client, method, "application/json", body, out)
+}
+
+// SendPhoto uploads one JPEG. It uses the long timeout, for slow connections.
+func (t *Telegram) SendPhoto(ctx context.Context, jpg []byte) error {
+	var b bytes.Buffer
+	m := multipart.NewWriter(&b)
+	m.WriteField("chat_id", strconv.FormatInt(t.chatID, 10))
+	f, err := m.CreateFormFile("photo", "screen.jpg")
+	if err != nil {
+		return err
+	}
+	f.Write(jpg)
+	m.Close()
+	_, err = t.post(ctx, t.poller, "sendPhoto", m.FormDataContentType(), b.Bytes(), nil)
+	return err
+}
+
+func (t *Telegram) post(ctx context.Context, client *http.Client, method, contentType string, body []byte, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.base+"/bot"+t.token+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.New("telegram: the bot token contains invalid characters")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := client.Do(req)
 	if err != nil {
 		// url.Error prints the full URL, which contains the token. Never log it.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,6 +22,7 @@ type Actions struct {
 	Lock                     func() error
 	Power                    func(restart bool, delay time.Duration) error
 	Cancel                   func() error
+	Screenshot               func() ([][]byte, error) // one JPEG per monitor
 }
 
 type update struct {
@@ -79,6 +81,7 @@ var menuCommands = [][2]string{
 	{"playtime", "Hours per game, e.g. /playtime 30"},
 	{"mute", "Pause alerts, e.g. /mute 2h"},
 	{"unmute", "Turn alerts back on"},
+	{"screenshot", "Picture of each monitor"},
 	{"lock", "Lock the PC"},
 	{"shutdown", "Shut down, e.g. /shutdown 30 for minutes"},
 	{"restart", "Restart, e.g. /restart 10 for minutes"},
@@ -167,9 +170,46 @@ func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
 			b.reply(ctx, b.gate.ask(m.Text, b.now()), nil)
 			return
 		}
-		text, buttons := b.run(m.Text, b.now())
-		b.reply(ctx, text, buttons)
+		b.exec(ctx, m.Text)
 	}
+}
+
+// exec runs an allowed command and answers it.
+func (b *Bot) exec(ctx context.Context, text string) {
+	if cmd, _, _ := strings.Cut(strings.ToLower(strings.Fields(text)[0]), "@"); cmd != "/screenshot" {
+		answer, buttons := b.run(text, b.now())
+		b.reply(ctx, answer, buttons)
+		return
+	}
+	logf("command: /screenshot")
+	shots, err := b.act.Screenshot()
+	if err != nil {
+		b.reply(ctx, "❌ "+err.Error(), nil)
+		return
+	}
+	for _, s := range shots {
+		if err := b.tg.SendPhoto(ctx, s); err != nil {
+			logf("sending the screenshot failed: %v", err)
+			b.reply(ctx, "❌ Sending the picture failed. Try again.", nil)
+			return
+		}
+	}
+}
+
+// splitShots reads pictures that each follow their own 4-byte length.
+func splitShots(data []byte) (out [][]byte, err error) {
+	for len(data) >= 4 {
+		n := uint64(binary.LittleEndian.Uint32(data))
+		data = data[4:]
+		if n == 0 || n > uint64(len(data)) {
+			return nil, errors.New("the screenshot arrived incomplete")
+		}
+		out, data = append(out, data[:n]), data[n:]
+	}
+	if len(out) == 0 || len(data) != 0 {
+		return nil, errors.New("the screen could not be captured")
+	}
+	return out, nil
 }
 
 // password handles plain text, which only matters right after we asked for a password.
@@ -191,8 +231,7 @@ func (b *Bot) password(ctx context.Context, m *message, now time.Time) {
 	reply, cmd := b.gate.try(m.Text, b.now())
 	b.reply(ctx, reply+note, nil)
 	if cmd != "" {
-		text, buttons := b.run(cmd, b.now())
-		b.reply(ctx, text, buttons)
+		b.exec(ctx, cmd)
 	}
 }
 
