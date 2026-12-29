@@ -87,13 +87,19 @@ func downloadFolders() (out []string) {
 	return out
 }
 
-func listFiles(dirs []string) map[string]fileInfo {
-	files := map[string]fileInfo{}
+// listFiles returns the folders it could read, and their files.
+func listFiles(dirs []string) (read []string, files map[string]fileInfo) {
+	files = map[string]fileInfo{}
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) || strings.HasPrefix(dir, `\\`) {
 			continue // local folders only
 		}
-		entries, _ := os.ReadDir(dir)
+		dir = filepath.Clean(dir)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		read = append(read, dir)
 		for _, e := range entries {
 			if !e.Type().IsRegular() {
 				continue
@@ -103,7 +109,7 @@ func listFiles(dirs []string) map[string]fileInfo {
 			}
 		}
 	}
-	return files
+	return read, files
 }
 
 // beingWritten opens the file while refusing to share it with a writer. No data is read.
@@ -129,8 +135,8 @@ func (w *Watcher) watchDownloads(ctx context.Context) {
 			t = downloadTracker{}
 			return
 		}
-		files := listFiles(append(downloadFolders(), cfg.DownloadFolders...))
-		for _, p := range t.update(files, int64(cfg.DownloadMinMB*(1<<20)), beingWritten) {
+		dirs, files := listFiles(append(downloadFolders(), cfg.DownloadFolders...))
+		for _, p := range t.update(dirs, files, int64(cfg.DownloadMinMB*(1<<20)), beingWritten) {
 			w.notify(fmt.Sprintf("⬇️ Download finished: %s (%s)", filepath.Base(p), sizeText(uint64(files[p].size))))
 		}
 	})

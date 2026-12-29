@@ -17,6 +17,7 @@ type fakeTG struct {
 	updates []string
 	sent    []string
 	deleted int
+	fail    int    // answer this many messages with an error
 	lastID  string // callback id offered by the last confirmation
 }
 
@@ -49,6 +50,11 @@ func (f *fakeTG) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.updates = nil
 	case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
 		f.deleted++
+	case b.Text != "" && f.fail > 0:
+		f.fail--
+		w.WriteHeader(502)
+		fmt.Fprint(w, `{"ok":false}`)
+		return
 	case b.Text != "":
 		f.sent = append(f.sent, b.Text)
 		if len(b.Markup.Rows) > 0 {
@@ -112,7 +118,7 @@ func TestBot(t *testing.T) {
 	if r := poll(press(8, 7, "ok:"+id)); !strings.HasPrefix(r, "power restart=false 30m0s offset=9|") {
 		t.Error("offset must be saved before acting:", r)
 	}
-	if r := poll(press(9, 7, "ok:"+id)); !strings.Contains(r, "|This request expired") {
+	if r := poll(press(9, 7, "ok:"+id)); r != "|" {
 		t.Error("a button works once:", r)
 	}
 	poll(msg(10, 7, 7, 0, "/restart"))
