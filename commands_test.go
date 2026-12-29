@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +21,17 @@ type fakeTG struct {
 }
 
 func (f *fakeTG) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/sendPhoto") {
+		p, _, err := r.FormFile("photo")
+		if err != nil || r.FormValue("chat_id") != "7" {
+			w.Write([]byte(`{"ok":false}`))
+			return
+		}
+		b, _ := io.ReadAll(p)
+		f.sent = append(f.sent, "photo:"+string(b))
+		w.Write([]byte(`{"ok":true,"result":{}}`))
+		return
+	}
 	var b struct {
 		Offset int
 		Text   string
@@ -155,5 +168,29 @@ func TestGPU(t *testing.T) {
 	}
 	if r := gpuText("X, 5, 40, 1024, 4096, [N/A]"); r != "GPU: 5%, 40°C, VRAM 1.0/4.0 GB (X)" {
 		t.Error(r)
+	}
+}
+
+func TestScreenshot(t *testing.T) {
+	r := newRig(t)
+	taken := 0
+	r.b.act.Screenshot = func() ([][]byte, error) { taken++; return [][]byte{[]byte("one"), []byte("two")}, nil }
+	r.want(r.say("/screenshot"), "Send your password")
+	if taken != 0 {
+		t.Fatal("captured without a password")
+	}
+	r.want(r.say(goodPW), "photo:one;photo:two")
+	r.b.act.Screenshot = func() ([][]byte, error) { return nil, errors.New("the PC is locked") }
+	r.want(r.say("/screenshot@my_bot"), "❌ the PC is locked")
+}
+
+func TestSplitShots(t *testing.T) {
+	if s, err := splitShots([]byte("\x02\x00\x00\x00ab\x01\x00\x00\x00c")); err != nil || len(s) != 2 || string(s[0]) != "ab" || string(s[1]) != "c" {
+		t.Error(s, err)
+	}
+	for _, bad := range []string{"", "\x01", "\x05\x00\x00\x00ab", "\x00\x00\x00\x00", "\xff\xff\xff\xffa", "\x01\x00\x00\x00a\x01"} {
+		if _, err := splitShots([]byte(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

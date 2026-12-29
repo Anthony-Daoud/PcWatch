@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -21,7 +20,7 @@ func (w *Watcher) watchCommands(ctx context.Context) {
 	offset := w.state.Offset
 	w.mu.Unlock()
 	bot := newBot(w.tg, Actions{Status: w.statusText, Load: loadText, Top: topPrograms, Games: w.gamesText,
-		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Power: w.power, Cancel: w.cancelPower},
+		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Screenshot: screenshot, Power: w.power, Cancel: w.cancelPower},
 		func() string { return w.config().Password }, offset, func(n int) { w.updateState(func(s *State) { s.Offset = n }) })
 	failing := false
 	backoff := 5 * time.Second
@@ -170,30 +169,5 @@ func (w *Watcher) cancelPower() error {
 	w.mu.Lock()
 	w.planned, w.shutdownSeen = time.Time{}, time.Time{}
 	w.mu.Unlock()
-	return nil
-}
-
-// lockPC starts the lock command inside the signed-in user's session, because
-// a service has no desktop of its own to lock.
-func lockPC() error {
-	var tok windows.Token
-	if err := windows.WTSQueryUserToken(windows.WTSGetActiveConsoleSessionId(), &tok); err != nil {
-		if errors.Is(err, windows.ERROR_NO_TOKEN) {
-			return errors.New("nobody is signed in on the PC")
-		}
-		return err
-	}
-	defer tok.Close()
-	exe, _ := windows.UTF16PtrFromString(filepath.Join(sysDir(), "rundll32.exe"))
-	cmd, _ := windows.UTF16PtrFromString("rundll32.exe user32.dll,LockWorkStation")
-	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
-	si := windows.StartupInfo{Desktop: desk}
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi windows.ProcessInformation
-	if err := windows.CreateProcessAsUser(tok, exe, cmd, nil, nil, false, windows.CREATE_NO_WINDOW, nil, nil, &si, &pi); err != nil {
-		return err
-	}
-	windows.CloseHandle(pi.Thread)
-	windows.CloseHandle(pi.Process)
 	return nil
 }
