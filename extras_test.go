@@ -28,7 +28,7 @@ func TestDownloads(t *testing.T) {
 	big := func(n int64) fileInfo { return fileInfo{n, t0} }
 	open := map[string]bool{}
 	step := func(f map[string]fileInfo) string {
-		return strings.Join(d.update(f, 100, func(p string) bool { return open[p] }), ",")
+		return strings.Join(d.update([]string{""}, f, 100, func(p string) bool { return open[p] }), ",")
 	}
 	if r := step(map[string]fileInfo{"old.iso": big(500)}); r != "" {
 		t.Fatal("files that were already there:", r)
@@ -144,4 +144,52 @@ func TestWrongWindowsPassword(t *testing.T) {
 			t.Error(m, key)
 		}
 	}
+}
+
+// Reported from a real PC: after every start, old files were announced as new downloads.
+func TestOldDownloadsAfterSignIn(t *testing.T) {
+	var d downloadTracker
+	const dir = `C:\Users\A\Downloads`
+	t0 := time.Now()
+	old := map[string]fileInfo{dir + `\driver.exe`: {945, t0}, dir + `\code.exe`: {250, t0}}
+	step := func(dirs []string, f map[string]fileInfo) string {
+		return strings.Join(d.update(dirs, f, 100, func(string) bool { return false }), ",")
+	}
+	for round := 0; round < 2; round++ { // first sign-in, then sign-out and in again
+		for i := 0; i < 3; i++ {
+			step(nil, nil) // nobody signed in, so no folder is known
+		}
+		for i := 0; i < 4; i++ {
+			if r := step([]string{dir}, old); r != "" {
+				t.Fatal("old files announced:", r)
+			}
+		}
+	}
+	now := map[string]fileInfo{dir + `\new.zip`: {500, t0}}
+	for p, f := range old {
+		now[p] = f
+	}
+	step([]string{dir}, now)
+	if r := step([]string{dir}, now); r != dir+`\new.zip` {
+		t.Fatal("a real download must still be announced:", r)
+	}
+}
+
+func TestSecondTapKeepsTheResult(t *testing.T) {
+	r := newRig(t)
+	r.say("/shutdown")
+	r.say(goodPW)
+	r.id++
+	r.want(r.poll(press(r.id, 7, "ok:"+r.f.lastID)), "Shut down in 10 seconds")
+	r.id++
+	if got := r.poll(press(r.id, 7, "ok:"+r.f.lastID)); got != "" || r.power != 1 {
+		t.Fatal("second tap changed something:", got, r.power)
+	}
+}
+
+func TestRepliesAreRetried(t *testing.T) {
+	r := newRig(t)
+	r.b.retryWait = time.Millisecond
+	r.f.fail = 2
+	r.want(r.say("/playtime"), "Send your password")
 }

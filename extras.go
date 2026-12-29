@@ -33,9 +33,9 @@ type fileInfo struct {
 }
 
 type downloadTracker struct {
-	prev   map[string]fileInfo
-	done   map[string]bool
-	primed bool
+	prev map[string]fileInfo
+	done map[string]bool
+	dirs map[string]bool // folders seen at the last look
 }
 
 var partSuffixes = []string{".crdownload", ".part", ".partial", ".download", ".opdownload", ".!ut", ".!qb", ".aria2", ".tmp"}
@@ -50,9 +50,12 @@ func isPart(name string) bool {
 	return false
 }
 
-// update takes the files of all watched folders (path -> info) and returns the paths that just
+// dirOf works for Windows paths on any system.
+func dirOf(p string) string { return p[:max(strings.LastIndexAny(p, `\/`), 0)] }
+
+// update takes the folders that could be read and their files (path -> info), and returns the paths that just
 // finished: big enough, unchanged since the last look, and not open for writing any more.
-func (d *downloadTracker) update(now map[string]fileInfo, minSize int64, writable func(string) bool) (finished []string) {
+func (d *downloadTracker) update(dirs []string, now map[string]fileInfo, minSize int64, writable func(string) bool) (finished []string) {
 	if d.done == nil {
 		d.done = map[string]bool{}
 	}
@@ -66,10 +69,15 @@ func (d *downloadTracker) update(now map[string]fileInfo, minSize int64, writabl
 			delete(d.done, p)
 		}
 	}
+	current := map[string]bool{}
+	for _, dir := range dirs {
+		current[dir] = true
+	}
 	for p, f := range now {
 		old, known := d.prev[p]
 		switch {
-		case !d.primed || (!known && gone[f]):
+		// A folder that just appeared, for example when its user signs in, is full of old files.
+		case !d.dirs[dirOf(p)] || (!known && gone[f]):
 			if !isPart(p) {
 				d.done[p] = true
 			}
@@ -80,7 +88,7 @@ func (d *downloadTracker) update(now map[string]fileInfo, minSize int64, writabl
 			finished = append(finished, p)
 		}
 	}
-	d.prev, d.primed = now, true
+	d.prev, d.dirs = now, current
 	sort.Strings(finished)
 	return finished
 }
@@ -165,7 +173,7 @@ func weekSummary(h history, c counters, before map[string]uint64, drives []drive
 	}
 	for _, d := range drives {
 		out += fmt.Sprintf("\n💽 %s %s free", d.root[:2], sizeText(d.free))
-		if b, ok := before[d.root]; ok && b != d.free {
+		if b, ok := before[d.root]; ok && max(b, d.free)-min(b, d.free) >= 100<<20 { // smaller changes are noise
 			if d.free < b {
 				out += ", " + sizeText(b-d.free) + " less than at the last summary"
 			} else {

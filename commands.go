@@ -62,6 +62,8 @@ type Bot struct {
 	offset     int
 	saveOffset func(int)
 	pending    map[string]confirmation
+	answered   map[string]bool // buttons that did their job
+	retryWait  time.Duration
 	seq        int64
 	registered bool
 	gate       gate
@@ -69,7 +71,8 @@ type Bot struct {
 }
 
 func newBot(tg *Telegram, act Actions, hash func() string, offset int, saveOffset func(int)) *Bot {
-	return &Bot{tg: tg, act: act, offset: offset, saveOffset: saveOffset, pending: map[string]confirmation{}, seq: time.Now().UnixNano(),
+	return &Bot{tg: tg, act: act, offset: offset, saveOffset: saveOffset, pending: map[string]confirmation{}, answered: map[string]bool{},
+		retryWait: 2 * time.Second, seq: time.Now().UnixNano(),
 		gate: gate{hash: hash},
 		// Round drops the monotonic clock, which stops during sleep.
 		now: func() time.Time { return time.Now().Round(0) }}
@@ -148,14 +151,15 @@ func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
 			return
 		}
 		_ = b.tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": q.ID}, nil)
+		// A second tap must not overwrite the result of the first.
+		if _, id, _ := strings.Cut(q.Data, ":"); b.answered[id] {
+			return
+		}
 		text := "🔒 Locked. Send the command again."
 		if b.gate.open(b.now()) {
 			text = b.confirm(q.Data, b.now())
 		}
-		err := b.tg.call(ctx, "editMessageText", map[string]any{"chat_id": b.tg.chatID, "message_id": q.Message.ID, "text": text}, nil)
-		if err != nil {
-			logf("reply failed: %v", err)
-		}
+		b.send(ctx, "editMessageText", map[string]any{"chat_id": b.tg.chatID, "message_id": q.Message.ID, "text": text})
 	case u.Message != nil:
 		m := u.Message
 		if !b.allowed(m.From.ID, m.Chat.ID) {
@@ -244,8 +248,26 @@ func (b *Bot) reply(ctx context.Context, text string, markup any) {
 	if markup != nil {
 		p["reply_markup"] = markup
 	}
-	if err := b.tg.call(ctx, "sendMessage", p, nil); err != nil {
-		logf("reply failed: %v", err)
+	b.send(ctx, "sendMessage", p)
+}
+
+// send tries a few times, because the network often drops out for a moment right after start.
+func (b *Bot) send(ctx context.Context, method string, p map[string]any) {
+	for try, wait := 1, b.retryWait; ; try, wait = try+1, wait*2 {
+		err := b.tg.call(ctx, method, p, nil)
+		var ae *apiError
+		if err == nil {
+			return
+		}
+		if try == 4 || (errors.As(err, &ae) && ae.Code < 500 && ae.Code != 429) {
+			logf("reply failed: %v", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -360,8 +382,10 @@ func (b *Bot) confirm(data string, now time.Time) string {
 	case !ok || now.Sub(c.asked) > commandTTL:
 		return "This request expired. Send the command again."
 	case answer != "ok":
+		b.answered[id] = true
 		return "Not doing it."
 	}
+	b.answered[id] = true
 	logf("confirmed")
 	return c.run()
 }
