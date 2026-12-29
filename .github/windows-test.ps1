@@ -1,8 +1,9 @@
 $ErrorActionPreference = 'Continue'
 Start-Process python -ArgumentList '.github/fake.py' -WindowStyle Hidden
+for ($i = 0; $i -lt 60; $i++) { try { (New-Object Net.Sockets.TcpClient('127.0.0.1', 8099)).Close(); break } catch { Start-Sleep 1 } }
 $data = "$env:ProgramData\PCWatch"
-New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin' | Out-Null
-$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games"]}'
+New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin', 'D:\More Games\Second Drive Game' | Out-Null
+$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"]}'
 [IO.File]::WriteAllText("$data\config.json", $json)
 [IO.File]::WriteAllText("$pwd\in.txt", "1`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
 Start-Sleep 8
@@ -12,6 +13,8 @@ icacls $data
 
 Copy-Item C:\Windows\System32\ping.exe 'C:\Games\Test Game\bin\game.exe'
 Start-Process 'C:\Games\Test Game\bin\game.exe' -ArgumentList '-n 15 127.0.0.1' -WindowStyle Hidden
+Copy-Item C:\Windows\System32\ping.exe 'D:\More Games\Second Drive Game\g2.exe'
+Start-Process 'D:\More Games\Second Drive Game\g2.exe' -ArgumentList '-n 15 127.0.0.1' -WindowStyle Hidden
 
 function Fake($log, $src, $id, $data) {
   try {
