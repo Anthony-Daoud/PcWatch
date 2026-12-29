@@ -3,7 +3,7 @@ Start-Process python -ArgumentList '.github/fake.py' -WindowStyle Hidden
 for ($i = 0; $i -lt 60; $i++) { try { (New-Object Net.Sockets.TcpClient('127.0.0.1', 8099)).Close(); break } catch { Start-Sleep 1 } }
 $data = "$env:ProgramData\PCWatch"
 New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin', 'D:\More Games\Second Drive Game' | Out-Null
-$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"]}'
+$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"],"ssd_hot_c":1}'
 [IO.File]::WriteAllText("$data\config.json", $json)
 [IO.File]::WriteAllText("$pwd\in.txt", "1`r`ncorrect horse`r`ncorrect horse`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
 Start-Sleep 8
@@ -42,6 +42,20 @@ foreach ($c in '/status', '/load', '/top', '/playtime 1', '/games', '/cancel', '
 Fake System disk 11 @('\Device\Harddisk9\DR9')
 Say '/unmute'
 "lock screen before: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
+Start-Process 'C:\Games\Test Game\bin\game.exe' -ArgumentList '-n 300 127.0.0.1' -WindowStyle Hidden
+Start-Sleep 6
+Say '/kill test'
+Say '/kill svchost'
+Say '/kill Test Game'
+Say 'YES'
+"game still running after kill: $([bool](Get-Process game -ErrorAction SilentlyContinue))"
+$dl = "$env:USERPROFILE\Downloads"
+fsutil file createnew "$dl\movie.mkv.crdownload" 157286400
+Start-Sleep 20
+Rename-Item "$dl\movie.mkv.crdownload" movie.mkv
+net use \\localhost\IPC$ /user:nobody wrongpass 2>&1 | Select-Object -First 1
+Start-Sleep 35
+Say '/week'
 Say '/screenshot'
 Say '/lock'
 "lock screen after: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
@@ -63,10 +77,10 @@ Start-Process .\crashme.exe -Wait -WindowStyle Hidden
 Start-Sleep 45
 $p = Get-Process pcwatch
 "LOAD: cpu $($p.CPU)s, working set $([math]::Round($p.WorkingSet64/1MB,1)) MB, private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB, processes $((Get-Process).Count)"
-$c = $p.CPU; Start-Sleep 60; $p.Refresh(); "LOAD: cpu over 60s idle: $([math]::Round($p.CPU-$c,3))s"
+$c = $p.CPU; Start-Sleep 125; $p.Refresh(); $used = $p.CPU - $c; "PEAK working set: $([math]::Round($p.PeakWorkingSet64/1MB,1)) MB"; $bad = ($p.PeakWorkingSet64 -gt 100MB) -or ($p.PrivateMemorySize64 -gt 100MB) -or ($used -gt 1.25); "LIMITS BROKEN: $bad"; "LOAD: cpu over 125s idle: $([math]::Round($p.CPU-$c,3))s"
 '--- service log'; Get-Content "$data\pcwatch.log" -Encoding UTF8
 [IO.File]::WriteAllText("$pwd\in.txt", "5`r`ny`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt" | Select-String 'Uninstalled|ERROR'
 "left over: data=$(Test-Path $data) service=$([bool](Get-Service PCWatch -ErrorAction SilentlyContinue))"
 '--- telegram'; Get-Content tg.log -Encoding UTF8
-Get-ChildItem shot-*.jpg | ForEach-Object { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks'); 'IMG-END' }
+if ($bad) { exit 1 }
 exit 0
