@@ -165,7 +165,7 @@ func weekSummary(h history, c counters, before map[string]uint64, drives []drive
 	}
 	for _, d := range drives {
 		out += fmt.Sprintf("\n💽 %s %s free", d.root[:2], sizeText(d.free))
-		if b, ok := before[d.root]; ok && b != d.free {
+		if b, ok := before[d.root]; ok && max(b, d.free)-min(b, d.free) >= 100<<20 { // smaller changes are noise
 			if d.free < b {
 				out += ", " + sizeText(b-d.free) + " less than at the last summary"
 			} else {
