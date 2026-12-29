@@ -42,8 +42,11 @@ foreach ($c in '/status', '/load', '/top', '/playtime 1', '/games', '/cancel', '
 Fake System disk 11 @('\Device\Harddisk9\DR9')
 Say '/unmute'
 "lock screen before: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
+Say '/screenshot'
 Say '/lock'
 "lock screen after: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
+Say '/screenshot'
+"helpers left running: $(@(Get-Process pcwatch).Count - 1)"
 Say 'STRANGER /status'
 Say '/shutdown 60'
 Say 'YES'
