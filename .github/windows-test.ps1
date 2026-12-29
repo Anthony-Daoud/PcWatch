@@ -4,8 +4,9 @@ $data = "$env:ProgramData\PCWatch"
 New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin' | Out-Null
 $json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games"]}'
 [IO.File]::WriteAllText("$data\config.json", $json)
-"1`n0`n" | .\pcwatch.exe
+[IO.File]::WriteAllText("$pwd\in.txt", "1`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
 Start-Sleep 8
+if (-not (Get-Service PCWatch -ErrorAction SilentlyContinue)) { "NOT INSTALLED"; exit 1 }
 Get-Service PCWatch | Format-List Name, Status, StartType
 icacls $data
 
@@ -33,7 +34,7 @@ $p = Get-Process pcwatch
 "LOAD: cpu $($p.CPU)s, working set $([math]::Round($p.WorkingSet64/1MB,1)) MB, private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB, processes $((Get-Process).Count)"
 $c = $p.CPU; Start-Sleep 60; $p.Refresh(); "LOAD: cpu over 60s idle: $([math]::Round($p.CPU-$c,3))s"
 '--- service log'; Get-Content "$data\pcwatch.log" -Encoding UTF8
-"5`ny`n0`n" | .\pcwatch.exe | Select-String 'Uninstalled|ERROR'
+[IO.File]::WriteAllText("$pwd\in.txt", "5`r`ny`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt" | Select-String 'Uninstalled|ERROR'
 "left over: data=$(Test-Path $data) service=$([bool](Get-Service PCWatch -ErrorAction SilentlyContinue))"
 '--- telegram'; Get-Content tg.log -Encoding UTF8
 exit 0
