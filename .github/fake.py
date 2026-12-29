@@ -18,6 +18,8 @@ class H(http.server.BaseHTTPRequestHandler):
                         res = [{'update_id': n[0], 'message': {'message_id': 1, 'from': {'id': who}, 'chat': {'id': who}, 'date': int(time.time()), 'text': t}}]
                     break
                 time.sleep(0.25)
+        elif s.path.endswith('/deleteMessage'):
+            with open('tg.log', 'a') as f: f.write('(password message deleted)\n')
         elif 'text' in b:
             if 'reply_markup' in b: last[0] = b['reply_markup']['inline_keyboard'][0][0]['callback_data']
             with open('tg.log', 'a', encoding='utf-8') as f: f.write(b['text'].replace('\n', '\n      ') + '\n')

@@ -5,7 +5,7 @@ $data = "$env:ProgramData\PCWatch"
 New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin', 'D:\More Games\Second Drive Game' | Out-Null
 $json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"]}'
 [IO.File]::WriteAllText("$data\config.json", $json)
-[IO.File]::WriteAllText("$pwd\in.txt", "1`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
+[IO.File]::WriteAllText("$pwd\in.txt", "1`r`ncorrect horse`r`ncorrect horse`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
 Start-Sleep 8
 if (-not (Get-Service PCWatch -ErrorAction SilentlyContinue)) { "NOT INSTALLED"; exit 1 }
 Get-Service PCWatch | Format-List Name, Status, StartType
@@ -29,21 +29,30 @@ Fake System disk 7 @('\Device\Harddisk0\DR0')
 Fake Application 'Windows Error Reporting' 1001 @('', '0', 'LiveKernelEvent', 'Not available', '0', '141')
 Fake System User32 1074 @('explorer.exe', 'CI', 'Other', '0x0', 'restart', '', 'me')
 
-function Cmd($t) {
+function Say($t) {
   Add-Content tg.log ">>> $t" -Encoding UTF8
   [IO.File]::WriteAllText("$pwd\cmd.tmp", $t); Move-Item cmd.tmp cmd.txt -Force
   Start-Sleep 7
 }
-Cmd '/games'
-foreach ($c in '/status', '/load', '/top', '/playtime 1', '/lock', '/cancel', '/mute 30m') { Cmd $c }
+Say '/shutdown'
+Say 'not the password'
+Say '/status'
+Say 'correct horse'
+foreach ($c in '/status', '/load', '/top', '/playtime 1', '/games', '/cancel', '/mute 30m') { Say $c }
 Fake System disk 11 @('\Device\Harddisk9\DR9')
-Cmd '/unmute'
-Cmd 'STRANGER /status'
-Cmd '/shutdown 60'
-Cmd 'YES'
-Cmd '/status'
-Cmd '/cancel'
-Cmd '/status'
+Say '/unmute'
+"lock screen before: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
+Say '/lock'
+"lock screen after: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
+Say 'STRANGER /status'
+Say '/shutdown 60'
+Say 'YES'
+Say '/status'
+Say '/cancel'
+Say '/status'
+Say '/logout'
+Say '/status'
+"password in log or settings: $([bool](Select-String -Path "$data\*" -Pattern 'correct horse' -SimpleMatch))"
 "--- signed-in sessions"; query user
 # A real crash, reported by Windows itself.
 Add-Type -OutputAssembly "$pwd\crashme.exe" -OutputType ConsoleApplication -TypeDefinition 'public class P { public static void Main() { System.Environment.FailFast("x"); } }'
