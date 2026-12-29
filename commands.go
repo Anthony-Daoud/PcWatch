@@ -60,10 +60,15 @@ type Bot struct {
 	pending    map[string]confirmation
 	seq        int64
 	registered bool
+	gate       gate
+	now        func() time.Time
 }
 
-func newBot(tg *Telegram, act Actions, offset int, saveOffset func(int)) *Bot {
-	return &Bot{tg: tg, act: act, offset: offset, saveOffset: saveOffset, pending: map[string]confirmation{}, seq: time.Now().UnixNano()}
+func newBot(tg *Telegram, act Actions, hash func() string, offset int, saveOffset func(int)) *Bot {
+	return &Bot{tg: tg, act: act, offset: offset, saveOffset: saveOffset, pending: map[string]confirmation{}, seq: time.Now().UnixNano(),
+		gate: gate{hash: hash},
+		// Round drops the monotonic clock, which stops during sleep.
+		now: func() time.Time { return time.Now().Round(0) }}
 }
 
 var menuCommands = [][2]string{
@@ -78,6 +83,7 @@ var menuCommands = [][2]string{
 	{"shutdown", "Shut down, e.g. /shutdown 30 for minutes"},
 	{"restart", "Restart, e.g. /restart 10 for minutes"},
 	{"cancel", "Cancel a pending shutdown or restart"},
+	{"logout", "Lock commands now, before the 30 minutes end"},
 }
 
 func helpText() string {
@@ -135,7 +141,10 @@ func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
 			return
 		}
 		_ = b.tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": q.ID}, nil)
-		text := b.confirm(q.Data, time.Now())
+		text := "🔒 Locked. Send the command again."
+		if b.gate.open(b.now()) {
+			text = b.confirm(q.Data, b.now())
+		}
 		err := b.tg.call(ctx, "editMessageText", map[string]any{"chat_id": b.tg.chatID, "message_id": q.Message.ID, "text": text}, nil)
 		if err != nil {
 			logf("reply failed: %v", err)
@@ -147,13 +156,42 @@ func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
 			return
 		}
 		if !strings.HasPrefix(m.Text, "/") {
+			b.password(ctx, m, now)
 			return
 		}
 		if age := now.Sub(time.Unix(m.Date, 0)); age > commandTTL {
 			b.reply(ctx, fmt.Sprintf("Ignored %s: it was sent %s ago, while the PC was unreachable.", strings.Fields(m.Text)[0], humanDur(age)), nil)
 			return
 		}
-		text, buttons := b.run(m.Text, time.Now())
+		if !b.gate.open(b.now()) {
+			b.reply(ctx, b.gate.ask(m.Text, b.now()), nil)
+			return
+		}
+		text, buttons := b.run(m.Text, b.now())
+		b.reply(ctx, text, buttons)
+	}
+}
+
+// password handles plain text, which only matters right after we asked for a password.
+func (b *Bot) password(ctx context.Context, m *message, now time.Time) {
+	if b.gate.askedAt.IsZero() || m.Text == "" {
+		return
+	}
+	// Remove it from the chat first, whatever happens next.
+	note := ""
+	if err := b.tg.call(ctx, "deleteMessage", map[string]any{"chat_id": b.tg.chatID, "message_id": m.ID}, nil); err != nil {
+		logf("could not delete the password message: %v", err)
+		note = "\n⚠️ I couldn't delete your password from this chat. Delete it yourself."
+	}
+	if now.Sub(time.Unix(m.Date, 0)) > commandTTL || b.now().Sub(b.gate.askedAt) > promptTTL {
+		b.gate.close()
+		b.reply(ctx, "That took too long. Send the command again."+note, nil)
+		return
+	}
+	reply, cmd := b.gate.try(m.Text, b.now())
+	b.reply(ctx, reply+note, nil)
+	if cmd != "" {
+		text, buttons := b.run(cmd, b.now())
 		b.reply(ctx, text, buttons)
 	}
 }
@@ -211,6 +249,10 @@ func (b *Bot) run(text string, now time.Time) (string, any) {
 		return b.act.Mute(0), nil
 	case "/lock":
 		return done("🔒 Locked", b.act.Lock())
+	case "/logout":
+		b.gate.close()
+		b.pending = map[string]confirmation{}
+		return "🔒 Commands are locked", nil
 	case "/cancel":
 		b.pending = map[string]confirmation{}
 		return done("✅ Cancelled", b.act.Cancel())

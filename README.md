@@ -22,8 +22,18 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/lock` | Lock the PC |
 | `/shutdown 30`, `/restart 30` | After a delay in minutes, or 10 seconds without one. Asks for confirmation |
 | `/cancel` | Stop a pending shutdown or restart |
+| `/logout` | Lock the commands before the 30 minutes end |
 
-Only the Telegram account chosen during setup can use them. Commands older than a minute are ignored,
+### Security
+
+- **One account:** only the Telegram account chosen during setup, in its private chat, gets an answer. Everyone else is ignored.
+- **Password:** commands ask for it every 30 minutes, and again after a restart. The bot deletes it from the chat.
+  Five wrong tries block commands for 15 minutes. Without a password set, commands stay off.
+- **Storage:** only a salted PBKDF2 hash is saved on the PC.
+- **No open ports:** the PC only makes outgoing HTTPS connections to Telegram.
+- **Alerts** don't need the password.
+
+Change the password by running `pcwatch.exe` and choosing **6**. Commands older than a minute are ignored,
 so a `/shutdown` sent while the PC is off doesn't run at the next start.
 Set `"commands": false` in the settings to turn them off.
 
@@ -33,7 +43,8 @@ There is no CPU temperature: Windows doesn't provide a reliable one without inst
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
 2. Run `pcwatch.exe`, accept the administrator prompt and choose **1**.
-3. Paste the token, send your bot a message, then enter the folder that contains your games.
+3. Paste the token, send your bot a message, enter the folder that contains your games,
+   then set a password for the commands.
 
 Run `pcwatch.exe` again to add games, send a test message, update or uninstall.
 

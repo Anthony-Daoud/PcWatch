@@ -123,7 +123,7 @@ func ask(q string) string {
 func menu() {
 	for {
 		fmt.Print("\nPCWatch\n  1  Install or update\n  2  Add a folder that CONTAINS games (one subfolder per game)\n" +
-			"  3  Add one game (its folder or .exe)\n  4  Send a test message\n  5  Uninstall\n  0  Exit\n")
+			"  3  Add one game (its folder or .exe)\n  4  Send a test message\n  5  Uninstall\n  6  Set the password for Telegram commands\n  0  Exit\n")
 		var err error
 		switch ask(">") {
 		case "1":
@@ -139,6 +139,16 @@ func menu() {
 			}
 		case "5":
 			err = uninstall()
+		case "6":
+			var c Config
+			if c, err = loadConfig(cfgFile); err == nil {
+				if err = setPassword(&c); err == nil {
+					err = writeJSON(cfgFile, c)
+				}
+			}
+			if err == nil {
+				fmt.Println("Password saved. The running service uses it within a minute.")
+			}
 		case "0":
 			return
 		}
@@ -146,6 +156,41 @@ func menu() {
 			fmt.Println("\nERROR:", err)
 		}
 	}
+}
+
+// askHidden doesn't show what is typed. Input that isn't a console is read as is.
+func askHidden(q string) string {
+	h := windows.Handle(os.Stdin.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(h, &mode) == nil {
+		windows.SetConsoleMode(h, mode&^windows.ENABLE_ECHO_INPUT)
+		defer func() { windows.SetConsoleMode(h, mode); fmt.Println() }()
+	}
+	fmt.Print(q + " ")
+	s, err := stdin.ReadString('\n')
+	if err != nil && s == "" {
+		os.Exit(1)
+	}
+	return strings.TrimRight(s, "\r\n")
+}
+
+func setPassword(c *Config) error {
+	fmt.Println("Telegram commands need a password every 30 minutes. Don't reuse one from another account.")
+	for i := 0; i < 5; i++ {
+		pw := askHidden("New password (typing stays hidden):")
+		if err := checkPasswordRules(pw); err != nil {
+			fmt.Println("Not accepted:", err)
+			continue
+		}
+		if askHidden("Type it again:") != pw {
+			fmt.Println("The two don't match.")
+			continue
+		}
+		h, err := hashPassword(pw, hashRounds)
+		c.Password = h
+		return err
+	}
+	return errors.New("no password was set")
 }
 
 func sendTest(c Config) error {
@@ -245,6 +290,14 @@ func install() error {
 			if err := addTo(&c, p, false); err != nil {
 				fmt.Println(err)
 			}
+		}
+		if err := writeJSON(cfgFile, c); err != nil {
+			return err
+		}
+	}
+	if c.Password == "" {
+		if err := setPassword(&c); err != nil {
+			return err
 		}
 		if err := writeJSON(cfgFile, c); err != nil {
 			return err

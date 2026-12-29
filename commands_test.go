@@ -14,6 +14,7 @@ import (
 type fakeTG struct {
 	updates []string
 	sent    []string
+	deleted int
 	lastID  string // callback id offered by the last confirmation
 }
 
@@ -33,6 +34,8 @@ func (f *fakeTG) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/getUpdates"):
 		res = "[" + strings.Join(f.updates, ",") + "]"
 		f.updates = nil
+	case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
+		f.deleted++
 	case b.Text != "":
 		f.sent = append(f.sent, b.Text)
 		if len(b.Markup.Rows) > 0 {
@@ -65,7 +68,8 @@ func TestBot(t *testing.T) {
 			return nil
 		},
 		Cancel: func() error { did = append(did, "cancel"); return nil },
-	}, 0, func(n int) { saved = n })
+	}, func() string { return "h" }, 0, func(n int) { saved = n })
+	b.gate.openedAt, b.gate.openedWith = b.now(), "h"
 	poll := func(ups ...string) string {
 		f.updates, f.sent, did = ups, nil, nil
 		if err := b.Poll(context.Background()); err != nil {

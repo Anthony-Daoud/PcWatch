@@ -22,7 +22,7 @@ func (w *Watcher) watchCommands(ctx context.Context) {
 	w.mu.Unlock()
 	bot := newBot(w.tg, Actions{Status: w.statusText, Load: loadText, Top: topPrograms, Games: w.gamesText,
 		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Power: w.power, Cancel: w.cancelPower},
-		offset, func(n int) { w.updateState(func(s *State) { s.Offset = n }) })
+		func() string { return w.config().Password }, offset, func(n int) { w.updateState(func(s *State) { s.Offset = n }) })
 	failing := false
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
