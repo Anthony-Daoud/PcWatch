@@ -3,7 +3,7 @@ Start-Process python -ArgumentList '.github/fake.py' -WindowStyle Hidden
 for ($i = 0; $i -lt 60; $i++) { try { (New-Object Net.Sockets.TcpClient('127.0.0.1', 8099)).Close(); break } catch { Start-Sleep 1 } }
 $data = "$env:ProgramData\PCWatch"
 New-Item -ItemType Directory -Force $data, 'C:\Games\Test Game\bin', 'D:\More Games\Second Drive Game' | Out-Null
-$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"],"ssd_hot_c":1}'
+$json = '{"bot_token":"T","chat_id":5,"pc_name":"CI","api_base":"http://127.0.0.1:8099","game_folders":["C:\\Games","D:\\More Games"],"ssd_hot_c":1,"download_folders":["C:\\LateFolder"]}'
 [IO.File]::WriteAllText("$data\config.json", $json)
 [IO.File]::WriteAllText("$pwd\in.txt", "1`r`ncorrect horse`r`ncorrect horse`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt"
 Start-Sleep 8
@@ -49,11 +49,16 @@ Say '/kill svchost'
 Say '/kill Test Game'
 Say 'YES'
 "game still running after kill: $([bool](Get-Process game -ErrorAction SilentlyContinue))"
+New-Item -ItemType Directory C:\Staging | Out-Null
+fsutil file createnew C:\Staging\old-driver.exe 157286400
+Rename-Item C:\Staging LateFolder
 $dl = "$env:USERPROFILE\Downloads"
 fsutil file createnew "$dl\movie.mkv.crdownload" 157286400
 Start-Sleep 20
 Rename-Item "$dl\movie.mkv.crdownload" movie.mkv
 net use \\localhost\IPC$ /user:nobody wrongpass 2>&1 | Select-Object -First 1
+Start-Sleep 35
+fsutil file createnew C:\LateFolder\new-game.zip 157286400
 Start-Sleep 35
 Say '/week'
 Say '/screenshot'
@@ -63,6 +68,7 @@ Say '/screenshot'
 "helpers left running: $(@(Get-Process pcwatch).Count - 1)"
 Say 'STRANGER /status'
 Say '/shutdown 60'
+Say 'YES'
 Say 'YES'
 Say '/status'
 Say '/cancel'
