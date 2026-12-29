@@ -29,6 +29,22 @@ Fake System disk 7 @('\Device\Harddisk0\DR0')
 Fake Application 'Windows Error Reporting' 1001 @('', '0', 'LiveKernelEvent', 'Not available', '0', '141')
 Fake System User32 1074 @('explorer.exe', 'CI', 'Other', '0x0', 'restart', '', 'me')
 
+function Cmd($t) {
+  Add-Content tg.log ">>> $t" -Encoding UTF8
+  [IO.File]::WriteAllText("$pwd\cmd.tmp", $t); Move-Item cmd.tmp cmd.txt -Force
+  Start-Sleep 7
+}
+Cmd '/games'
+foreach ($c in '/status', '/load', '/top', '/playtime 1', '/lock', '/cancel', '/mute 30m') { Cmd $c }
+Fake System disk 11 @('\Device\Harddisk9\DR9')
+Cmd '/unmute'
+Cmd 'STRANGER /status'
+Cmd '/shutdown 60'
+Cmd 'YES'
+Cmd '/status'
+Cmd '/cancel'
+Cmd '/status'
+"--- signed-in sessions"; query user
 # A real crash, reported by Windows itself.
 Add-Type -OutputAssembly "$pwd\crashme.exe" -OutputType ConsoleApplication -TypeDefinition 'public class P { public static void Main() { System.Environment.FailFast("x"); } }'
 Start-Process .\crashme.exe -Wait -WindowStyle Hidden
