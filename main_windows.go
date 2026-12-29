@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ func main() {
 		if f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			logOut = f
 		}
+		debug.SetMemoryLimit(48 << 20) // a soft limit: collect garbage harder before growing
 		if err := svc.Run(svcName, handler{}); err != nil {
 			logf("service: %v", err)
 		}
@@ -90,12 +92,14 @@ func (handler) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 		return true, 1
 	}
 	w.Start()
-	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptPreShutdown | svc.AcceptPowerEvent}
+	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptPreShutdown | svc.AcceptPowerEvent | svc.AcceptSessionChange}
 	st <- running
 	for c := range req {
 		switch c.Cmd {
 		case svc.Interrogate:
 			st <- c.CurrentStatus
+		case svc.SessionChange:
+			w.Session(c.EventType)
 		case svc.PowerEvent:
 			switch c.EventType {
 			case 0x4: // PBT_APMSUSPEND

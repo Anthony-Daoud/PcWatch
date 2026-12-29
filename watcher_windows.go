@@ -95,7 +95,8 @@ func (w *Watcher) Start() {
 			w.notifyAt("🟢 PC is on", boot)
 		}
 	}
-	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands} {
+	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands,
+		w.watchHeat, w.watchDownloads} {
 		w.wg.Add(1)
 		go func() { defer w.wg.Done(); f(ctx) }()
 	}
@@ -174,6 +175,7 @@ func (w *Watcher) heartbeat(ctx context.Context) {
 	every(ctx, time.Minute, func() {
 		w.updateState(func(s *State) { s.LastAlive = time.Now() })
 		w.reloadConfig()
+		w.weekly()
 	})
 }
 
@@ -503,11 +505,15 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 		}
 		return
 	}
-	if e.System.Provider.Name == "Application Error" && !w.config().AppCrashes {
-		return
-	}
 	msg, key := describeEvent(e, w.prevAlive)
 	if msg == "" {
+		return
+	}
+	w.mu.Lock()
+	w.state.Counts.add(eventKind(key), time.Now())
+	w.mu.Unlock()
+	cfg := w.config()
+	if (strings.HasPrefix(key, "app") && !cfg.AppCrashes) || (strings.HasPrefix(key, "login") && !cfg.Logins) {
 		return
 	}
 	ok, hidden := lim.allow(key, time.Now())
