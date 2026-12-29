@@ -22,6 +22,9 @@ type Actions struct {
 	Lock                     func() error
 	Power                    func(restart bool, delay time.Duration) error
 	Cancel                   func() error
+	Summary                  func() string
+	FindKill                 func(query string) (hits []target, near []string, err error)
+	Kill                     func(query string) (closed, failed int)
 	Screenshot               func() ([][]byte, error) // one JPEG per monitor
 }
 
@@ -49,9 +52,8 @@ type message struct {
 }
 
 type confirmation struct {
-	restart bool
-	delay   time.Duration
-	asked   time.Time
+	run   func() string
+	asked time.Time
 }
 
 type Bot struct {
@@ -79,6 +81,8 @@ var menuCommands = [][2]string{
 	{"top", "Heaviest programs right now"},
 	{"games", "Games open now"},
 	{"playtime", "Hours per game, e.g. /playtime 30"},
+	{"week", "Your last 7 days"},
+	{"kill", "Close a frozen program or game, e.g. /kill chrome"},
 	{"mute", "Pause alerts, e.g. /mute 2h"},
 	{"unmute", "Turn alerts back on"},
 	{"screenshot", "Picture of each monitor"},
@@ -300,15 +304,52 @@ func (b *Bot) run(text string, now time.Time) (string, any) {
 		if err != nil {
 			return "Use a time up to 24 hours, e.g. " + cmd + " 30 or " + cmd + " 2h", nil
 		}
-		b.seq++
-		id := strconv.FormatInt(b.seq, 36)
-		b.pending = map[string]confirmation{id: {cmd == "/restart", d, now}} // only the newest counts
-		return powerVerb(cmd == "/restart") + " the PC " + when(d) + "? Unsaved work will be lost.",
-			map[string]any{"inline_keyboard": [][]map[string]string{{
-				{"text": "Yes, " + strings.ToLower(powerVerb(cmd == "/restart")), "callback_data": "ok:" + id},
-				{"text": "No", "callback_data": "no:" + id}}}}
+		restart := cmd == "/restart"
+		return b.askFirst(powerVerb(restart)+" the PC "+when(d)+"? Unsaved work will be lost.", powerVerb(restart), now, func() string {
+			if err := b.act.Power(restart, d); err != nil {
+				return "❌ " + err.Error()
+			}
+			return "⏻ " + powerVerb(restart) + " " + when(d) + ". Send /cancel to stop it."
+		})
+	case "/week":
+		return b.act.Summary(), nil
+	case "/kill":
+		query := strings.Join(f[1:], " ")
+		hits, near, err := b.act.FindKill(query)
+		switch {
+		case err != nil:
+			return "❌ " + err.Error(), nil
+		case len(hits) == 0 && len(near) > 0:
+			return "Not found. Did you mean: " + strings.Join(near, ", ") + "?", nil
+		case len(hits) == 0:
+			return "Nothing called " + query + " is running. /top shows the heaviest programs.", nil
+		}
+		what := query
+		if len(hits) > 1 {
+			what += fmt.Sprintf(" (%d processes)", len(hits))
+		}
+		return b.askFirst("Close "+what+"? Unsaved work in it will be lost.", "Close it", now, func() string {
+			closed, failed := b.act.Kill(query)
+			switch {
+			case failed > 0:
+				return fmt.Sprintf("❌ Closed %d, but Windows refused for %d. It may be protected.", closed, failed)
+			case closed == 0:
+				return "It had already closed."
+			}
+			return "✅ Closed " + query
+		})
 	}
 	return helpText(), nil
+}
+
+// askFirst sends Yes and No buttons. Only the newest question can be answered.
+func (b *Bot) askFirst(question, yes string, now time.Time, run func() string) (string, any) {
+	b.seq++
+	id := strconv.FormatInt(b.seq, 36)
+	b.pending = map[string]confirmation{id: {run, now}}
+	return question, map[string]any{"inline_keyboard": [][]map[string]string{{
+		{"text": "Yes, " + strings.ToLower(yes), "callback_data": "ok:" + id},
+		{"text": "No", "callback_data": "no:" + id}}}}
 }
 
 func (b *Bot) confirm(data string, now time.Time) string {
@@ -321,10 +362,8 @@ func (b *Bot) confirm(data string, now time.Time) string {
 	case answer != "ok":
 		return "Not doing it."
 	}
-	if err := b.act.Power(c.restart, c.delay); err != nil {
-		return "❌ " + err.Error()
-	}
-	return "⏻ " + powerVerb(c.restart) + " " + when(c.delay) + ". Send /cancel to stop it."
+	logf("confirmed")
+	return c.run()
 }
 
 func powerVerb(restart bool) string {

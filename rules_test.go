@@ -40,22 +40,37 @@ func TestMatchGame(t *testing.T) {
 func TestTracker(t *testing.T) {
 	var g gameTracker
 	m := func(e string) (string, string, bool) { return e, e, true }
-	t0 := time.Now()
-	if r := g.update([]proc{{"old", t0.Add(-time.Hour)}}, m, t0); len(r) != 0 {
+	now := time.Now()
+	step := func(d time.Duration, p ...proc) string {
+		now = now.Add(d)
+		return strings.Join(g.update(p, m, now), ";")
+	}
+	old, new := proc{"old", now.Add(-time.Hour)}, proc{"new", now}
+	if r := step(0, old); r != "" {
 		t.Fatal("already-open games must not be announced", r)
 	}
-	if r := g.update([]proc{{"old", t0}, {"new", t0}}, m, t0); len(r) != 1 || !strings.Contains(r[0], "Opened: new") {
+	if r := step(5*time.Second, old, new, new); r != "🎮 Opened: new" {
 		t.Fatal(r)
 	}
-	g.update([]proc{{"new", t0}}, m, t0)
-	g.update([]proc{{"new", t0}}, m, t0)
-	r := g.update([]proc{{"new", t0}}, m, t0.Add(5*time.Minute))
-	if len(r) != 1 || !strings.Contains(r[0], "Closed: old (open for 1 h 05 min)") {
+	for i := 0; i < 12*5; i++ { // 5 minutes
+		step(5*time.Second, old, new, new)
+	}
+	step(8*time.Hour, old, new)                 // the PC slept
+	if r := step(5*time.Second, old); r != "" { // one missed poll
 		t.Fatal(r)
 	}
-	g.update(nil, m, t0) // one missed poll
-	if r := g.update([]proc{{"new", t0}}, m, t0); len(r) != 0 {
+	if r := step(5*time.Second, old, new); r != "" {
 		t.Fatal("quick relaunch must be silent", r)
+	}
+	step(5*time.Second, new)
+	step(5*time.Second, new)
+	if r := step(5*time.Second, new); r != "🎮 Closed: old (open for 1 h 05 min)" {
+		t.Fatal("sleep must not count:", r)
+	}
+	step(5 * time.Second)
+	step(5 * time.Second)
+	if r := step(5 * time.Second); r != "🎮 Closed: new (open for 5 min)" {
+		t.Fatal("two processes must not count double:", r)
 	}
 }
 

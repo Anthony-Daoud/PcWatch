@@ -118,12 +118,13 @@ type proc struct {
 
 type session struct {
 	title   string
-	started time.Time
 	missing int
+	played  time.Duration // sleep not counted
 }
 
 type gameTracker struct {
 	open   map[string]*session
+	last   time.Time
 	primed bool
 }
 
@@ -133,14 +134,24 @@ func (g *gameTracker) update(procs []proc, match func(string) (string, string, b
 	if g.open == nil {
 		g.open = map[string]*session{}
 	}
+	// The PC slept if the last poll was long ago, so that gap isn't time played.
+	gap := now.Sub(g.last)
+	if g.last.IsZero() || gap < 0 || gap > 30*time.Second {
+		gap = 0
+	}
+	g.last = now
 	seen := map[string]bool{}
 	for _, p := range procs {
 		key, title, ok := match(p.exe)
 		if !ok {
 			continue
 		}
+		first := !seen[key]
 		seen[key] = true
 		if s := g.open[key]; s != nil {
+			if first {
+				s.played += gap
+			}
 			s.missing = 0
 			continue
 		}
@@ -148,7 +159,7 @@ func (g *gameTracker) update(procs []proc, match func(string) (string, string, b
 		if start.IsZero() || start.After(now) {
 			start = now
 		}
-		g.open[key] = &session{title: title, started: start}
+		g.open[key] = &session{title: title, played: now.Sub(start)}
 		if g.primed {
 			msgs = append(msgs, "🎮 Opened: "+title)
 		}
@@ -158,7 +169,7 @@ func (g *gameTracker) update(procs []proc, match func(string) (string, string, b
 			continue
 		}
 		if s.missing++; s.missing >= 3 {
-			msgs = append(msgs, fmt.Sprintf("🎮 Closed: %s (open for %s)", s.title, humanDur(now.Sub(s.started))))
+			msgs = append(msgs, fmt.Sprintf("🎮 Closed: %s (open for %s)", s.title, humanDur(s.played)))
 			delete(g.open, key)
 		}
 	}
@@ -205,6 +216,9 @@ const eventQuery = `<QueryList>
 <Query Id="1" Path="Application">
 <Select Path="Application">*[System[Provider[@Name='Application Error'] and EventID=1000]]</Select>
 <Select Path="Application">*[System[Provider[@Name='Windows Error Reporting'] and EventID=1001]] and *[EventData[Data='LiveKernelEvent']]</Select>
+</Query>
+<Query Id="2" Path="Security">
+<Select Path="Security">*[System[EventID=4625]] and *[EventData[Data[@Name='LogonType']='2' or Data[@Name='LogonType']='3' or Data[@Name='LogonType']='7' or Data[@Name='LogonType']='10']]</Select>
 </Query>
 </QueryList>`
 
@@ -307,6 +321,12 @@ func describeEvent(e winEvent, lastAlive time.Time) (msg, key string) {
 	case "Application Error":
 		app, mod, code := e.at(0), e.at(3), hexCode(e.at(6))
 		return fmt.Sprintf("❌ App crashed: %s (module %s, code %s)", app, mod, code), "app" + strings.ToLower(app)
+	case "Microsoft-Windows-Security-Auditing":
+		// The typed name is left out: people sometimes type their password there by mistake.
+		if t := e.named("LogonType"); t == "3" || t == "10" {
+			return "🚨 Wrong password for this PC over the network, from " + e.named("IpAddress") + ".", "login-net"
+		}
+		return "🚨 Wrong password typed at the PC.", "login"
 	case "Windows Error Reporting":
 		for i, d := range e.Data {
 			if strings.TrimSpace(d.Value) != "LiveKernelEvent" {

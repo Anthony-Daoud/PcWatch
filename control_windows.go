@@ -20,7 +20,8 @@ func (w *Watcher) watchCommands(ctx context.Context) {
 	offset := w.state.Offset
 	w.mu.Unlock()
 	bot := newBot(w.tg, Actions{Status: w.statusText, Load: loadText, Top: topPrograms, Games: w.gamesText,
-		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Screenshot: screenshot, Power: w.power, Cancel: w.cancelPower},
+		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Screenshot: screenshot,
+		Summary: w.summary, FindKill: w.findKill, Kill: w.kill, Power: w.power, Cancel: w.cancelPower},
 		func() string { return w.config().Password }, offset, func(n int) { w.updateState(func(s *State) { s.Offset = n }) })
 	failing := false
 	backoff := 5 * time.Second
@@ -81,7 +82,7 @@ func (w *Watcher) gamesText() string {
 	for _, t := range w.tracker.titles() {
 		for _, s := range w.tracker.open {
 			if s.title == t && s.missing == 0 {
-				out += "\n" + t + ": " + humanDur(time.Since(s.started))
+				out += "\n" + t + ": " + humanDur(s.played)
 				break
 			}
 		}

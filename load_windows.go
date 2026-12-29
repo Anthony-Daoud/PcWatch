@@ -17,11 +17,6 @@ var (
 	memStatusEx    = kernel32.NewProc("GlobalMemoryStatusEx")
 )
 
-type drive struct {
-	root        string
-	free, total uint64
-}
-
 func fixedDrives() (out []drive) {
 	mask, err := windows.GetLogicalDrives()
 	if err != nil {

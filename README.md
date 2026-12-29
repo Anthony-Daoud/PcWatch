@@ -9,6 +9,10 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 - NVIDIA driver errors, GPU hangs and driver resets
 - App crashes
 - Games opened and closed, with how long they were open
+- GPU at 85°C or SSD at 70°C, and again when it has cooled down
+- PC signed in or unlocked, and wrong Windows passwords
+- Downloads of 100 MB or more that finished
+- A weekly summary on Sunday at 20:00, or at the next start
 
 ## Commands
 
@@ -19,6 +23,8 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/top` | Heaviest programs by CPU and RAM |
 | `/games`, `/playtime 30` | Games open now; hours per game over some days (default 7, up to 60) |
 | `/mute 2h`, `/unmute` | Pause alerts (default 1 hour). Hidden alerts are counted, not sent later |
+| `/week` | The weekly summary, any time |
+| `/kill chrome` | Close a frozen program or game. Asks for confirmation. Refuses anything that belongs to Windows |
 | `/screenshot` | One picture per monitor. Doesn't work while the PC is locked |
 | `/lock` | Lock the PC |
 | `/shutdown 30`, `/restart 30` | After a delay in minutes, or 10 seconds without one. Asks for confirmation |
@@ -63,7 +69,14 @@ If a normal app is reported as a game, add its `.exe` name to `ignore_exes`.
 Changes apply within a minute, except the token and chat, which need a service restart.
 The log is `pcwatch.log` in the same folder.
 
+Each alert has its own setting: `notify_logins`, `notify_downloads`, `download_min_mb`, `download_folders`,
+`gpu_hot_c`, `ssd_hot_c` (0 turns it off) and `weekly_summary`.
+
 ## Limits
+
+- Wrong Windows passwords are only reported if Windows records them. To make sure it does, run this once as administrator:
+  `auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /failure:enable`
+- Downloads are watched in the Downloads folder itself, not in its subfolders.
 
 - A PC that loses power can't send anything. It is reported at the next start.
 - A message that can't be sent is kept and sent later, with its original time.
