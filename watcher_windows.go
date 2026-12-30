@@ -323,6 +323,8 @@ func gameBarList() map[string]bool {
 func (w *Watcher) watchGames(ctx context.Context) {
 	cache := map[uint32]cachedProc{}
 	last := time.Now()
+	var perf sampler
+	defer perf.stop()
 	var bar map[string]bool
 	var barAt time.Time
 	every(ctx, 5*time.Second, func() {
@@ -343,7 +345,13 @@ func (w *Watcher) watchGames(ctx context.Context) {
 		if gap := now.Sub(last); gap > 0 && gap < 30*time.Second {
 			w.state.Playtime.add(w.tracker.titles(), gap, now)
 		}
+		titles := w.tracker.titles()
 		w.mu.Unlock()
+		if s, ok := perf.tick(len(titles) > 0, now.Round(0)); ok {
+			w.mu.Lock()
+			w.state.Perf.add(titles, s, now)
+			w.mu.Unlock()
+		}
 		last = now
 		for _, m := range msgs {
 			w.notify(m)
