@@ -23,6 +23,7 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/top` | Heaviest programs by CPU and RAM |
 | `/games`, `/playtime 30` | Games open now; hours per game over some days (default 7, up to 60) |
 | `/mute 2h`, `/unmute` | Pause alerts (default 1 hour). Hidden alerts are counted, not sent later |
+| `/perf hades` | Average and peak GPU, VRAM, CPU and RAM use in a game, and the likely limit. Without a name: the last game played |
 | `/week` | The weekly summary, any time |
 | `/kill chrome` | Close a frozen program or game. Asks for confirmation. Refuses anything that belongs to Windows |
 | `/screenshot` | One picture per monitor. Doesn't work while the PC is locked |
@@ -71,6 +72,11 @@ The log is `pcwatch.log` in the same folder.
 
 Each alert has its own setting: `notify_logins`, `notify_downloads`, `download_min_mb`, `download_folders`,
 `gpu_hot_c`, `ssd_hot_c` (0 turns it off) and `weekly_summary`.
+
+### Game stats
+
+While a game is open, PCWatch takes one reading every 30 seconds and keeps only averages and peaks. The numbers
+cover the whole PC, not just the game. There is no FPS: that needs tracing every frame, which costs performance.
 
 ## Limits
 

@@ -22,6 +22,7 @@ type Actions struct {
 	Lock                     func() error
 	Power                    func(restart bool, delay time.Duration) error
 	Cancel                   func() error
+	Perf                     func(game string) string
 	Summary                  func() string
 	FindKill                 func(query string) (hits []target, near []string, err error)
 	Kill                     func(query string) (closed, failed int)
@@ -84,6 +85,7 @@ var menuCommands = [][2]string{
 	{"top", "Heaviest programs right now"},
 	{"games", "Games open now"},
 	{"playtime", "Hours per game, e.g. /playtime 30"},
+	{"perf", "How hard a game works the PC, e.g. /perf hades"},
 	{"week", "Your last 7 days"},
 	{"kill", "Close a frozen program or game, e.g. /kill chrome"},
 	{"mute", "Pause alerts, e.g. /mute 2h"},
@@ -333,6 +335,8 @@ func (b *Bot) run(text string, now time.Time) (string, any) {
 			}
 			return "⏻ " + powerVerb(restart) + " " + when(d) + ". Send /cancel to stop it."
 		})
+	case "/perf":
+		return b.act.Perf(strings.Join(f[1:], " ")), nil
 	case "/week":
 		return b.act.Summary(), nil
 	case "/kill":

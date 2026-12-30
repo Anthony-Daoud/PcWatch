@@ -68,6 +68,7 @@ type State struct {
 	MutedUntil  time.Time         `json:"muted_until"`
 	Hidden      int               `json:"hidden_alerts"`
 	Playtime    history           `json:"playtime"`
+	Perf        perfBook          `json:"game_perf"`
 	Counts      counters          `json:"event_counts"`
 	LastSummary time.Time         `json:"last_summary"`
 	SummaryFree map[string]uint64 `json:"summary_free"`
@@ -80,6 +81,9 @@ func loadState(path string) State {
 	}
 	if s.DiskLevel == nil {
 		s.DiskLevel = map[string]int{}
+	}
+	if s.Perf == nil {
+		s.Perf = perfBook{}
 	}
 	if s.Counts == nil {
 		s.Counts = counters{}
