@@ -60,6 +60,21 @@ net use \\localhost\IPC$ /user:nobody wrongpass 2>&1 | Select-Object -First 1
 Start-Sleep 35
 fsutil file createnew C:\LateFolder\new-game.zip 157286400
 Start-Sleep 35
+Say '/perf'
+gcc -shared -o C:\Windows\System32\nvml.dll .github/nvml.c; "fake nvml: $LASTEXITCODE"
+Start-Process 'D:\More Games\Second Drive Game\g2.exe' -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden
+Start-Sleep 8
+$g = Get-Process pcwatch; $g0 = $g.CPU
+Start-Sleep 125
+$g.Refresh(); $play = $g.CPU - $g0
+"LOAD while a game is open, 125s: $([math]::Round($play,3))s cpu, working set $([math]::Round($g.WorkingSet64/1MB,1)) MB"
+Say '/perf'
+Say '/perf second'
+Say '/perf nope'
+Say '/kill Second Drive Game'
+Say 'YES'
+Start-Sleep 20
+Remove-Item C:\Windows\System32\nvml.dll -ErrorAction SilentlyContinue; "driver file released after the game: $(-not (Test-Path C:\Windows\System32\nvml.dll))"
 Say '/week'
 Say '/screenshot'
 Say '/lock'
@@ -83,7 +98,7 @@ Start-Process .\crashme.exe -Wait -WindowStyle Hidden
 Start-Sleep 45
 $p = Get-Process pcwatch
 "LOAD: cpu $($p.CPU)s, working set $([math]::Round($p.WorkingSet64/1MB,1)) MB, private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB, processes $((Get-Process).Count)"
-$c = $p.CPU; Start-Sleep 125; $p.Refresh(); $used = $p.CPU - $c; "PEAK working set: $([math]::Round($p.PeakWorkingSet64/1MB,1)) MB"; $bad = ($p.PeakWorkingSet64 -gt 100MB) -or ($p.PrivateMemorySize64 -gt 100MB) -or ($used -gt 1.25); "LIMITS BROKEN: $bad"; "LOAD: cpu over 125s idle: $([math]::Round($p.CPU-$c,3))s"
+$c = $p.CPU; Start-Sleep 125; $p.Refresh(); $used = $p.CPU - $c; "PEAK working set: $([math]::Round($p.PeakWorkingSet64/1MB,1)) MB"; $bad = ($p.PeakWorkingSet64 -gt 100MB) -or ($p.PrivateMemorySize64 -gt 100MB) -or ($used -gt 1.25) -or ($play -gt 1.25); "LIMITS BROKEN: $bad"; "LOAD: cpu over 125s idle: $([math]::Round($p.CPU-$c,3))s"
 '--- service log'; Get-Content "$data\pcwatch.log" -Encoding UTF8
 [IO.File]::WriteAllText("$pwd\in.txt", "5`r`ny`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt" | Select-String 'Uninstalled|ERROR'
 "left over: data=$(Test-Path $data) service=$([bool](Get-Service PCWatch -ErrorAction SilentlyContinue))"
