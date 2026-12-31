@@ -3,6 +3,7 @@ package link
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -36,16 +37,14 @@ func Ask(r Request, out any) error {
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		return err
 	}
-	ans, err := io.ReadAll(io.LimitReader(f, 32<<20))
-	if len(ans) == 0 {
-		return errors.Join(errors.New("PCWatch didn't answer"), err)
-	}
 	var w struct {
 		Error string          `json:"error"`
 		Data  json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(ans, &w); err != nil {
-		return err
+	// Stops at the end of the answer. Waiting for the service to hang up would take seconds,
+	// because it waits for us to do so first.
+	if err := json.NewDecoder(io.LimitReader(f, 32<<20)).Decode(&w); err != nil {
+		return fmt.Errorf("PCWatch didn't answer: %w", err)
 	}
 	if w.Error != "" {
 		return errors.New(w.Error)
