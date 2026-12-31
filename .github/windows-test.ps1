@@ -84,6 +84,7 @@ Remove-Item C:\Windows\System32\nvml.dll -ErrorAction SilentlyContinue; "driver 
 Say '/week'
 Say '/screenshot'
 Say '/lock'
+Start-Sleep 5
 "lock screen after: $([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))"
 Say '/screenshot'
 "helpers left running: $(@(Get-Process pcwatch).Count - 1)"

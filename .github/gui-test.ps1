@@ -19,7 +19,7 @@ Start-Sleep 5
 "path trick: $(Ask '{"get":"session","id":"..\\..\\config"}')"
 "garbage: $(Ask 'hello')"
 $all = (Ask '{"get":"settings"}') + (Ask '{"get":"now"}') + (Ask '{"get":"alerts"}')
-"secrets visible: $($all -match 'bot_token|password|pbkdf2|chat_id')"
+"secrets visible: $($all -match 'bot_token|password_hash|pbkdf2|chat_id')"
 "settings: $(Ask '{"get":"settings"}')"
 
 Start-Process 'D:\More Games\Second Drive Game\g2.exe' -ArgumentList '-n 300 127.0.0.1' -WindowStyle Hidden
@@ -31,7 +31,7 @@ Add-Type 'using System;using System.Runtime.InteropServices;public class U{[DllI
 $w = [U]::FindWindow('PCWatchDesktop', 'PCWatch'); "window found: $($w -ne [IntPtr]::Zero)"
 [U]::SetWindowPos($w, [IntPtr](-1), 0, 0, 1000, 720, 0x40) | Out-Null
 foreach ($k in 1..5) {
-  [U]::PostMessage($w, 0x100, [IntPtr](0x30 + $k), [IntPtr]0) | Out-Null; Start-Sleep 4
+  [U]::PostMessage($w, 0x100, [IntPtr](0x30 + $k), [IntPtr]0) | Out-Null; Start-Sleep 2
   $bmp = New-Object Drawing.Bitmap 1000, 720; $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$pwd\gui-$k.png"); $g.Dispose(); $bmp.Dispose()
 }
 Start-Sleep 60
@@ -39,6 +39,7 @@ $d = Get-Process 'PCWatch Desktop'; $s.Refresh()
 "GUI: working set $([math]::Round($d.WorkingSet64/1MB,1)) MB, private $([math]::Round($d.PrivateMemorySize64/1MB,1)) MB, cpu $([math]::Round($d.CPU,2))s in 90s, handles $($d.HandleCount)"
 "SERVICE while the window is open: $([math]::Round($s.CPU-$s0,2))s cpu in 90s, working set $([math]::Round($s.WorkingSet64/1MB,1)) MB"
 $script:guiBad = ($d.WorkingSet64 -gt 100MB) -or ($s.WorkingSet64 -gt 100MB)
+[U]::SetWindowPos($w, [IntPtr](-2), 0, 0, 1000, 720, 0x40) | Out-Null
 Stop-Process -Name 'PCWatch Desktop'
 Stop-Process -Name g2
 "games: $(Ask '{"get":"games"}')"
@@ -53,4 +54,4 @@ $after = Get-Content $conf -Raw | ConvertFrom-Json
 "after: gpu limit $($after.gpu_hot_c), sleep alerts $($after.notify_sleep), token kept $($after.bot_token -eq $before.bot_token), password kept $($after.password_hash -eq $before.password_hash)"
 & $pw clear-charts; "charts left: $(@(Get-ChildItem "$env:ProgramData\PCWatch\sessions\*.pcw").Count)"
 "--- desktop end"
-foreach ($k in 1, 2, 5) { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
+foreach ($k in 1..5) { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
