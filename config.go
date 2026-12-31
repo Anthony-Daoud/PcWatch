@@ -30,6 +30,7 @@ type Config struct {
 	DownloadFolders []string `json:"download_folders"` // besides each user's Downloads
 	GPUHot          int      `json:"gpu_hot_c"`        // 0 turns it off
 	SSDHot          int      `json:"ssd_hot_c"`
+	DriveHealth     bool     `json:"notify_drive_health"`
 	LowDiskGB       float64  `json:"low_disk_gb"`
 	CritDiskGB      float64  `json:"critical_disk_gb"`
 	APIBase         string   `json:"api_base,omitempty"`
@@ -38,7 +39,7 @@ type Config struct {
 func defaultConfig() Config {
 	host, _ := os.Hostname()
 	return Config{PCName: host, UseGameBar: true, NotifySleep: true, AppCrashes: true, Commands: true, Logins: true, Weekly: true, Downloads: true,
-		DownloadMinMB: 100, DownloadFolders: []string{}, GPUHot: 85, SSDHot: 70,
+		DownloadMinMB: 100, DownloadFolders: []string{}, GPUHot: 85, SSDHot: 70, DriveHealth: true,
 		LowDiskGB: 20, CritDiskGB: 5, GameFolders: []string{}, Games: []string{}, IgnoreExes: []string{}}
 }
 
@@ -59,19 +60,20 @@ func loadConfig(path string) (Config, error) {
 
 // State survives restarts.
 type State struct {
-	LastAlive   time.Time         `json:"last_alive"`
-	LastBoot    time.Time         `json:"last_boot"`
-	Bookmark    string            `json:"bookmark"`
-	DiskLevel   map[string]int    `json:"disk_level"`
-	Pending     []string          `json:"pending"`
-	Offset      int               `json:"update_offset"`
-	MutedUntil  time.Time         `json:"muted_until"`
-	Hidden      int               `json:"hidden_alerts"`
-	Playtime    history           `json:"playtime"`
-	Perf        perfBook          `json:"game_perf"`
-	Counts      counters          `json:"event_counts"`
-	LastSummary time.Time         `json:"last_summary"`
-	SummaryFree map[string]uint64 `json:"summary_free"`
+	LastAlive   time.Time                `json:"last_alive"`
+	LastBoot    time.Time                `json:"last_boot"`
+	Bookmark    string                   `json:"bookmark"`
+	DiskLevel   map[string]int           `json:"disk_level"`
+	Pending     []string                 `json:"pending"`
+	Offset      int                      `json:"update_offset"`
+	MutedUntil  time.Time                `json:"muted_until"`
+	Hidden      int                      `json:"hidden_alerts"`
+	Playtime    history                  `json:"playtime"`
+	Perf        perfBook                 `json:"game_perf"`
+	Health      map[string]*healthMemory `json:"drive_health"`
+	Counts      counters                 `json:"event_counts"`
+	LastSummary time.Time                `json:"last_summary"`
+	SummaryFree map[string]uint64        `json:"summary_free"`
 }
 
 func loadState(path string) State {
@@ -81,6 +83,9 @@ func loadState(path string) State {
 	}
 	if s.DiskLevel == nil {
 		s.DiskLevel = map[string]int{}
+	}
+	if s.Health == nil {
+		s.Health = map[string]*healthMemory{}
 	}
 	if s.Perf == nil {
 		s.Perf = perfBook{}
