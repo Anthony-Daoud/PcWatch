@@ -60,6 +60,10 @@ net use \\localhost\IPC$ /user:nobody wrongpass 2>&1 | Select-Object -First 1
 Start-Sleep 35
 fsutil file createnew C:\LateFolder\new-game.zip 157286400
 Start-Sleep 35
+Say '/health'
+"--- windows' own view"; Get-PhysicalDisk | Select-Object FriendlyName, BusType, MediaType, HealthStatus | Format-Table | Out-String
+Get-PhysicalDisk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue | Select-Object DeviceId, Temperature, Wear, PowerOnHours | Format-Table | Out-String
+"--- end"
 Say '/perf'
 gcc -shared -o C:\Windows\System32\nvml.dll .github/nvml.c; "fake nvml: $LASTEXITCODE"
 Start-Process 'D:\More Games\Second Drive Game\g2.exe' -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden
