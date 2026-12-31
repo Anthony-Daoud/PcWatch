@@ -908,39 +908,38 @@ func (a *app) drawSettings(c *canvas, x, y, w float64) float64 {
 		y += 62
 	}
 	head := func(s string) { c.text(s, x, y, w, 24, 14, true, cInk, left); y += 32 }
-	head("Alerts")
-	toggles := []struct {
-		name, note string
-		v          *bool
-	}{
-		{"Telegram commands", "/status, /load, /shutdown and the others", &e.Commands},
-		{"Sign-in, unlock and wrong passwords", "", &e.Logins},
-		{"App crashes", "", &e.AppCrashes},
+	head("Telegram commands")
+	a.toggles(c, x, &y, w, []toggle{{"Answer commands", "/status, /load, /shutdown and the others", &e.Commands}})
+	y += 20
+	alerts := []toggle{
+		{"PC on, shutdown and restart", "", &e.Power},
 		{"Sleep and wake", "", &e.NotifySleep},
+		{"Games opened and closed", "", &e.GameAlerts},
+		{"Sign-in and unlock", "", &e.Logins},
+		{"Wrong Windows password", "", &e.WrongPassword},
 		{"Finished downloads", "", &e.Downloads},
-		{"Drive health", "", &e.DriveHealth},
+		{"Low storage", "", &e.LowStorage},
+		{"GPU or SSD is hot", "", &e.Heat},
+		{"Drive is failing or wearing out", "", &e.DriveHealth},
+		{"App crashes", "", &e.AppCrashes},
+		{"Graphics driver errors", "", &e.GPUErrors},
+		{"Blue screens, disk and hardware errors", "", &e.PCErrors},
 		{"Weekly summary", "Sunday at 20:00", &e.Weekly},
 	}
-	a.card(c, x, y, w, float64(len(toggles))*40+8)
-	y += 4
-	for _, t := range toggles {
-		over := a.on(x, y, w, 40, func() { *t.v = !*t.v })
-		if over {
-			c.rect(x, y, w, 40, 0xff202020)
+	head("Telegram alerts")
+	all := func(on bool) func() {
+		return func() {
+			for _, t := range alerts {
+				*t.v = on
+			}
 		}
-		c.text(t.name, x+16, y, w-90, 40, 13, false, cInk, left)
-		if t.note != "" {
-			c.text(t.note, x+16+c.width(t.name, 13, false)+14, y, w/2, 40, 12, false, cInk2, left)
-		}
-		bg, kx := cAxis, x+w-50.0
-		if *t.v {
-			bg, kx = cAccent, x+w-34
-		}
-		c.round(x+w-52, y+11, 36, 18, 9, bg)
-		c.dot(kx+7, y+20, 6.5, 0xffffffff)
-		y += 40
 	}
-	y += 20
+	a.button(c, "All on", x+w-164, y-35, 76, false, all(true))
+	a.button(c, "All off", x+w-80, y-35, 80, false, all(false))
+	a.toggles(c, x, &y, w, alerts)
+	y += 8
+	c.text("Alerts you switch off still show here on the Alerts page and on the charts.", x, y, w, 20, 12, false, cInk2, left)
+	y += 38
 	head("Limits")
 	steps := []struct {
 		name     string
@@ -1027,4 +1026,32 @@ func stepTemp(v, d int) int {
 		return 0
 	}
 	return min(v+d, 100)
+}
+
+type toggle struct {
+	name, note string
+	v          *bool
+}
+
+func (a *app) toggles(c *canvas, x float64, top *float64, w float64, list []toggle) {
+	y := *top
+	a.card(c, x, y, w, float64(len(list))*40+8)
+	y += 4
+	for _, t := range list {
+		if a.on(x, y, w, 40, func() { *t.v = !*t.v }) {
+			c.rect(x, y, w, 40, 0xff202020)
+		}
+		c.text(t.name, x+16, y, w-90, 40, 13, false, cInk, left)
+		if t.note != "" {
+			c.text(t.note, x+16+c.width(t.name, 13, false)+14, y, w/2, 40, 12, false, cInk2, left)
+		}
+		bg, kx := cAxis, x+w-50.0
+		if *t.v {
+			bg, kx = cAccent, x+w-34
+		}
+		c.round(x+w-52, y+11, 36, 18, 9, bg)
+		c.dot(kx+7, y+20, 6.5, 0xffffffff)
+		y += 40
+	}
+	*top = y + 4
 }

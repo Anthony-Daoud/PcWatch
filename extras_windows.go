@@ -23,7 +23,7 @@ func (w *Watcher) watchHeat(ctx context.Context) {
 		cfg := w.config()
 		tell := func(name string, temp, limit int) {
 			if m := hot.check(name, temp, limit); m != "" {
-				w.notify(m)
+				w.notify(aHeat, m)
 			}
 		}
 		if cfg.SSDHot > 0 {
@@ -131,13 +131,9 @@ func (w *Watcher) watchDownloads(ctx context.Context) {
 	var t downloadTracker
 	every(ctx, 15*time.Second, func() {
 		cfg := w.config()
-		if !cfg.Downloads {
-			t = downloadTracker{}
-			return
-		}
 		dirs, files := listFiles(append(downloadFolders(), cfg.DownloadFolders...))
 		for _, p := range t.update(dirs, files, int64(cfg.DownloadMinMB*(1<<20)), beingWritten) {
-			w.notify(fmt.Sprintf("⬇️ Download finished: %s (%s)", filepath.Base(p), sizeText(uint64(files[p].size))))
+			w.notify(aDownloads, fmt.Sprintf("⬇️ Download finished: %s (%s)", filepath.Base(p), sizeText(uint64(files[p].size))))
 		}
 	})
 }
@@ -173,9 +169,6 @@ func activeUsers() string {
 }
 
 func (w *Watcher) Session(event uint32) {
-	if !w.config().Logins {
-		return
-	}
 	text := ""
 	switch event {
 	case 5: // WTS_SESSION_LOGON
@@ -188,7 +181,7 @@ func (w *Watcher) Session(event uint32) {
 	if u := activeUsers(); u != "" {
 		text += ": " + u
 	}
-	w.notify(text)
+	w.notify(aSignIn, text)
 }
 
 // ---- weekly summary ----
@@ -212,7 +205,7 @@ func (w *Watcher) weekly() {
 		return
 	}
 	if !last.IsZero() { // the first run only sets the starting point
-		w.notify(w.summary())
+		w.notify(aWeekly, w.summary())
 	}
 	free := map[string]uint64{}
 	for _, d := range fixedDrives() {

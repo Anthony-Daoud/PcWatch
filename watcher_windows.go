@@ -77,12 +77,17 @@ func (w *Watcher) stamp(text string, at time.Time) string {
 	return fmt.Sprintf("[%s] %s\n%s", w.config().PCName, text, at.Local().Format("02 Jan 15:04:05"))
 }
 
-func (w *Watcher) notify(text string) { w.notifyAt(text, time.Now()) }
-func (w *Watcher) notifyAt(text string, at time.Time) {
-	logf("notify: %s", text)
+func (w *Watcher) notify(t alertType, text string) { w.notifyAt(t, text, time.Now()) }
+func (w *Watcher) notifyAt(t alertType, text string, at time.Time) {
+	wanted := w.config().wanted(t)
+	if wanted {
+		logf("notify: %s", text)
+	} else {
+		logf("switched off: %s", text)
+	}
 	w.mu.Lock()
 	muted := time.Now().Before(w.state.MutedUntil)
-	if muted {
+	if muted && wanted {
 		w.state.Hidden++
 	}
 	w.alerts = addAlert(w.alerts, toAlert(text, at))
@@ -90,7 +95,7 @@ func (w *Watcher) notifyAt(text string, at time.Time) {
 		logf("saving alerts: %v", err)
 	}
 	w.mu.Unlock()
-	if muted {
+	if muted || !wanted {
 		return
 	}
 	w.out.Add(w.stamp(text, at))
@@ -106,7 +111,7 @@ func (w *Watcher) Start() {
 		boot := time.Now().Add(-up)
 		if d := boot.Sub(w.state.LastBoot).Abs(); d > time.Minute { // this boot isn't announced yet
 			w.updateState(func(s *State) { s.LastBoot = boot })
-			w.notifyAt("🟢 PC is on", boot)
+			w.notifyAt(aPower, "🟢 PC is on", boot)
 		}
 	}
 	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands,
@@ -125,7 +130,7 @@ func (w *Watcher) Stop(shuttingDown bool) {
 			text = w.plannedKind
 		}
 		w.mu.Unlock()
-		w.notify(text)
+		w.notify(aPower, text)
 	}
 	w.cancel()
 	done := make(chan struct{})
@@ -150,8 +155,8 @@ func (w *Watcher) recentShutdown() bool {
 
 // Suspend covers sleep, hibernate and Fast Startup shutdowns (which hibernate services).
 func (w *Watcher) Suspend() {
-	if !w.recentShutdown() && w.config().NotifySleep {
-		w.notify("🌙 PC is going to sleep")
+	if !w.recentShutdown() {
+		w.notify(aSleep, "🌙 PC is going to sleep")
 	}
 	w.updateState(func(s *State) { s.Pending = w.out.snapshot(); s.LastAlive = time.Now() })
 }
@@ -166,9 +171,9 @@ func (w *Watcher) Resume() {
 		kick() // the old connection is dead after sleep
 	}
 	if wasShutdown {
-		w.notify("🟢 PC is on")
-	} else if w.config().NotifySleep {
-		w.notify("☀️ PC woke up")
+		w.notify(aPower, "🟢 PC is on")
+	} else {
+		w.notify(aSleep, "☀️ PC woke up")
 	}
 }
 
@@ -238,7 +243,7 @@ func (w *Watcher) watchDisks(ctx context.Context) {
 				if lvl == diskCritical {
 					icon, word = "🔴", "Storage almost full"
 				}
-				w.notify(fmt.Sprintf("%s %s on %s %.1f GB free of %.0f GB", icon, word, root[:2],
+				w.notify(aStorage, fmt.Sprintf("%s %s on %s %.1f GB free of %.0f GB", icon, word, root[:2],
 					float64(free)/(1<<30), float64(total)/(1<<30)))
 			}
 		}
@@ -380,7 +385,7 @@ func (w *Watcher) watchGames(ctx context.Context) {
 		}
 		last = now
 		for _, m := range msgs {
-			w.notify(m)
+			w.notify(aGames, m)
 		}
 	})
 }
@@ -535,7 +540,7 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 			if planned {
 				return // asked for over Telegram: reported when it really happens
 			}
-			w.notifyAt(shutdownText(e), at)
+			w.notifyAt(aPower, shutdownText(e), at)
 		}
 		return
 	}
@@ -546,10 +551,6 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 	w.mu.Lock()
 	w.state.Counts.add(eventKind(key), time.Now())
 	w.mu.Unlock()
-	cfg := w.config()
-	if (strings.HasPrefix(key, "app") && !cfg.AppCrashes) || (strings.HasPrefix(key, "login") && !cfg.Logins) {
-		return
-	}
 	ok, hidden := lim.allow(key, time.Now())
 	if !ok {
 		return
@@ -557,5 +558,5 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 	if hidden > 0 {
 		msg += fmt.Sprintf(" (+%d similar since the last alert)", hidden)
 	}
-	w.notifyAt(msg, at)
+	w.notifyAt(eventAlert(key), msg, at)
 }

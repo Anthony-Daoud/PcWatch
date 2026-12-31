@@ -88,8 +88,8 @@ If a normal app is reported as a game, add its `.exe` name to `ignore_exes`.
 Changes apply within a minute, except the token and chat, which need a service restart.
 The log is `pcwatch.log` in the same folder.
 
-Each alert has its own setting: `notify_logins`, `notify_downloads`, `download_min_mb`, `download_folders`,
-`gpu_hot_c`, `ssd_hot_c` (0 turns it off), `notify_drive_health` and `weekly_summary`.
+Every alert has its own switch on the Settings page. Switching one off stops the Telegram message;
+the app still lists it. In `config.json` they are the `notify_...` settings and `weekly_summary`.
 
 ### Game stats
 

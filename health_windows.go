@@ -87,9 +87,6 @@ func (w *Watcher) watchHealth(ctx context.Context) {
 	case <-time.After(time.Minute):
 	}
 	every(ctx, 6*time.Hour, func() {
-		if !w.config().DriveHealth {
-			return
-		}
 		for _, d := range openDisks() {
 			h, ok := d.health()
 			key, model := d.key(), d.model()
@@ -107,7 +104,7 @@ func (w *Watcher) watchHealth(ctx context.Context) {
 				news = m.news(model, h, time.Now())
 			})
 			for _, n := range news {
-				w.notify(n)
+				w.notify(aHealth, n)
 			}
 		}
 	})
