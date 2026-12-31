@@ -52,6 +52,11 @@ $ok = '{"game_folders":["C:\\Games","D:\\More Games"],"games":[],"notify_sleep":
 & $pw set (B64 ($ok -replace '"gpu_hot_c":90', '"gpu_hot_c":9000')) 2>&1 | Out-Null; "set 9000 degrees: exit $LASTEXITCODE"
 $after = Get-Content $conf -Raw | ConvertFrom-Json
 "after: gpu limit $($after.gpu_hot_c), sleep alerts $($after.notify_sleep), token kept $($after.bot_token -eq $before.bot_token), password kept $($after.password_hash -eq $before.password_hash)"
+$null = Ask '{"get":"settings"}'
+$n0 = @(Select-String -Path tg.log -Pattern 'Opened: Test Game').Count
+Start-Process 'C:\Games\Test Game\bin\game.exe' -ArgumentList '-n 12 127.0.0.1' -WindowStyle Hidden; Start-Sleep 14
+"game alerts off: telegram got $(@(Select-String -Path tg.log -Pattern 'Opened: Test Game').Count - $n0), app lists it: $((Ask '{"get":"alerts"}') -match 'Opened: Test Game","trouble":false}(,\{[^}]*\})?\]')"
+"service log: $(Select-String -Path "$env:ProgramData\PCWatch\pcwatch.log" -Pattern 'switched off' -Encoding UTF8 | Select-Object -Last 1 -ExpandProperty Line)"
 & $pw clear-charts; "charts left: $(@(Get-ChildItem "$env:ProgramData\PCWatch\sessions\*.pcw").Count)"
 "--- desktop end"
 foreach ($k in 1..5) { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
