@@ -96,7 +96,7 @@ func (w *Watcher) Start() {
 		}
 	}
 	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands,
-		w.watchHeat, w.watchDownloads} {
+		w.watchHeat, w.watchDownloads, w.watchHealth} {
 		w.wg.Add(1)
 		go func() { defer w.wg.Done(); f(ctx) }()
 	}

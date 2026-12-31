@@ -110,12 +110,14 @@ func (d *disk) model() string {
 }
 
 func (d *disk) temperature() (int, bool) {
-	b := d.query(52)                                            // StorageDeviceTemperatureProperty
-	if len(b) < 28 || binary.LittleEndian.Uint16(b[12:]) == 0 { // number of sensors
-		return 0, false
+	b := d.query(52)                                             // StorageDeviceTemperatureProperty
+	if len(b) >= 28 && binary.LittleEndian.Uint16(b[12:]) != 0 { // number of sensors
+		if t := int(int16(binary.LittleEndian.Uint16(b[26:]))); t > 0 && t < 120 {
+			return t, true
+		}
 	}
-	t := int(int16(binary.LittleEndian.Uint16(b[26:])))
-	return t, t > 0 && t < 120
+	h, ok := d.health() // some drives only say it there
+	return h.temp, ok && h.temp > 0
 }
 
 func openDisks() (out []*disk) {

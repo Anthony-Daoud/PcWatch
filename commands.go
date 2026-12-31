@@ -17,6 +17,7 @@ const commandTTL = time.Minute // older commands and unanswered confirmations ar
 // Actions is what the bot can do to the PC. Tests replace it with fakes.
 type Actions struct {
 	Status, Load, Top, Games func() string
+	Health                   func() string
 	Playtime                 func(days int) string
 	Mute                     func(d time.Duration) string // 0 turns alerts back on
 	Lock                     func() error
@@ -83,6 +84,7 @@ var menuCommands = [][2]string{
 	{"status", "Uptime, storage and open games"},
 	{"load", "CPU, RAM, GPU, disk, network and temperatures"},
 	{"top", "Heaviest programs right now"},
+	{"health", "Condition of your SSDs"},
 	{"games", "Games open now"},
 	{"playtime", "Hours per game, e.g. /playtime 30"},
 	{"perf", "How hard a game works the PC, e.g. /perf hades"},
@@ -291,6 +293,8 @@ func (b *Bot) run(text string, now time.Time) (string, any) {
 		return b.act.Load(), nil
 	case "/top":
 		return b.act.Top(), nil
+	case "/health":
+		return b.act.Health(), nil
 	case "/games":
 		return b.act.Games(), nil
 	case "/playtime":
