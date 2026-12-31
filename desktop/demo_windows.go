@@ -57,7 +57,7 @@ func init() {
 		case "alerts":
 			v = []link.Alert{{At: now.Add(-30 * time.Hour), Text: "PC is on"}, {At: now.Add(-2 * time.Hour), Text: "Opened: No Man's Sky"}, {At: now.Add(-85 * time.Minute), Text: "Graphics driver crashed and recovered (nvlddmkm).", Trouble: true}, {At: now, Text: "Download finished: big-game.zip (12.4 GB)"}}
 		case "settings":
-			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
+			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, Power: true, GameAlerts: true, WrongPassword: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
 		}
 		b, _ := json.Marshal(v)
 		return json.Unmarshal(b, out)

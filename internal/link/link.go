@@ -16,7 +16,7 @@ import (
 )
 
 // Version must be raised with every release, so the window can offer to update the service.
-const Version = "2.0.0"
+const Version = "2.1.0"
 
 const PipeName = `\\.\pipe\PCWatch`
 
@@ -92,6 +92,13 @@ type Settings struct {
 	GameFolders   []string `json:"game_folders"`
 	Games         []string `json:"games"`
 	NotifySleep   bool     `json:"notify_sleep"`
+	Power         bool     `json:"notify_power"`
+	GameAlerts    bool     `json:"notify_games"`
+	WrongPassword bool     `json:"notify_wrong_password"`
+	LowStorage    bool     `json:"notify_low_storage"`
+	Heat          bool     `json:"notify_heat"`
+	GPUErrors     bool     `json:"notify_gpu_errors"`
+	PCErrors      bool     `json:"notify_pc_errors"`
 	AppCrashes    bool     `json:"notify_app_crashes"`
 	Commands      bool     `json:"commands"`
 	Logins        bool     `json:"notify_logins"`

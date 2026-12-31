@@ -21,6 +21,13 @@ type Config struct {
 	IgnoreExes      []string `json:"ignore_exes"`  // e.g. "obs64.exe"
 	UseGameBar      bool     `json:"use_game_bar_list"`
 	NotifySleep     bool     `json:"notify_sleep"`
+	Power           bool     `json:"notify_power"`
+	GameAlerts      bool     `json:"notify_games"`
+	WrongPassword   bool     `json:"notify_wrong_password"`
+	LowStorage      bool     `json:"notify_low_storage"`
+	Heat            bool     `json:"notify_heat"`
+	GPUErrors       bool     `json:"notify_gpu_errors"`
+	PCErrors        bool     `json:"notify_pc_errors"`
 	AppCrashes      bool     `json:"notify_app_crashes"`
 	Commands        bool     `json:"commands"`
 	Logins          bool     `json:"notify_logins"`
@@ -38,7 +45,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	host, _ := os.Hostname()
-	return Config{PCName: host, UseGameBar: true, NotifySleep: true, AppCrashes: true, Commands: true, Logins: true, Weekly: true, Downloads: true,
+	return Config{PCName: host, UseGameBar: true, NotifySleep: true, Power: true, GameAlerts: true, WrongPassword: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, AppCrashes: true, Commands: true, Logins: true, Weekly: true, Downloads: true,
 		DownloadMinMB: 100, DownloadFolders: []string{}, GPUHot: 85, SSDHot: 70, DriveHealth: true,
 		LowDiskGB: 20, CritDiskGB: 5, GameFolders: []string{}, Games: []string{}, IgnoreExes: []string{}}
 }
