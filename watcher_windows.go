@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"pcwatch/internal/link"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +31,8 @@ type Watcher struct {
 	planned      time.Time // when a shutdown requested over Telegram is due
 	plannedKind  string
 	tracker      gameTracker
+	alerts       []link.Alert
+	reloadMu     sync.Mutex
 	pollKick     context.CancelFunc
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
@@ -43,6 +48,9 @@ func newWatcher(cfgPath, statePath string) (*Watcher, error) {
 		w.cfgMTime = fi.ModTime()
 	}
 	w.prevAlive = w.state.LastAlive
+	if b, err := os.ReadFile(w.alertsPath()); err == nil {
+		_ = json.Unmarshal(b, &w.alerts)
+	}
 	w.tg = newTelegram(cfg)
 	w.out = newOutbox(w.tg, w.state.Pending, func(p []string) {
 		w.updateState(func(s *State) { s.Pending = p })
@@ -77,12 +85,18 @@ func (w *Watcher) notifyAt(text string, at time.Time) {
 	if muted {
 		w.state.Hidden++
 	}
+	w.alerts = addAlert(w.alerts, toAlert(text, at))
+	if err := writeJSON(w.alertsPath(), w.alerts); err != nil {
+		logf("saving alerts: %v", err)
+	}
 	w.mu.Unlock()
 	if muted {
 		return
 	}
 	w.out.Add(w.stamp(text, at))
 }
+
+func (w *Watcher) alertsPath() string { return filepath.Join(filepath.Dir(w.statePath), "alerts.json") }
 
 func (w *Watcher) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -96,7 +110,7 @@ func (w *Watcher) Start() {
 		}
 	}
 	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands,
-		w.watchHeat, w.watchDownloads, w.watchHealth} {
+		w.watchHeat, w.watchDownloads, w.watchHealth, w.servePipe} {
 		w.wg.Add(1)
 		go func() { defer w.wg.Done(); f(ctx) }()
 	}
@@ -181,6 +195,8 @@ func (w *Watcher) heartbeat(ctx context.Context) {
 
 // reloadConfig picks up edits. A changed token or chat needs a service restart.
 func (w *Watcher) reloadConfig() {
+	w.reloadMu.Lock()
+	defer w.reloadMu.Unlock()
 	fi, err := os.Stat(w.cfgPath)
 	if err != nil || fi.ModTime().Equal(w.cfgMTime) {
 		return
@@ -325,6 +341,10 @@ func (w *Watcher) watchGames(ctx context.Context) {
 	last := time.Now()
 	var perf sampler
 	defer perf.stop()
+	rec := recorder{dir: w.sessionDir()}
+	pruneSessions(rec.dir, last)
+	var temps []link.Temp
+	var tempsAt time.Time
 	var bar map[string]bool
 	var barAt time.Time
 	every(ctx, 5*time.Second, func() {
@@ -351,6 +371,12 @@ func (w *Watcher) watchGames(ctx context.Context) {
 			w.mu.Lock()
 			w.state.Perf.add(titles, s, now)
 			w.mu.Unlock()
+			if time.Since(tempsAt) > 25*time.Second {
+				temps, tempsAt = driveTemps(), time.Now()
+			}
+			if err := rec.add(titles, s, temps, now); err != nil {
+				logf("saving readings: %v", err)
+			}
 		}
 		last = now
 		for _, m := range msgs {

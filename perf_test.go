@@ -20,7 +20,7 @@ func TestPerfText(t *testing.T) {
 	b := perfBook{}
 	t0 := time.Now()
 	s := sample{cpu: 40, ramUsed: 10, ramTotal: 16, hasGPU: true, gpu: 90, temp: 60, vramUsed: 6, vramTotal: 8}
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 180; i++ {
 		b.add([]string{"No Man's Sky"}, s, t0)
 		b.add([]string{"No Man's Sky"}, sample{cpu: 60, ramUsed: 12, ramTotal: 16, hasGPU: true, gpu: 98, temp: 70, vramUsed: 7, vramTotal: 8}, t0)
 	}
@@ -56,7 +56,7 @@ func TestLikelyLimit(t *testing.T) {
 		"nothing clear":                          {cpu: 30, ramUsed: 8, ramTotal: 16, hasGPU: true, gpu: 80, vramUsed: 4, vramTotal: 8},
 		"unknown without NVIDIA":                 {cpu: 30, ramUsed: 8, ramTotal: 16},
 	} {
-		if got := fill(perfMinimum, s).limit(); !strings.HasPrefix(got, want) {
+		if got := fill(60, s).limit(); !strings.HasPrefix(got, want) {
 			t.Errorf("got %q want %q", got, want)
 		}
 	}

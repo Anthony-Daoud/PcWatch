@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	perfInterval = 30 * time.Second
-	perfMinimum  = 20 // samples (10 minutes) before naming a likely limit
+	perfInterval = 10 * time.Second
+	perfMinimum  = 600 // seconds played before naming a likely limit
 	perfMaxGames = 200
 )
 
@@ -46,6 +46,7 @@ type sample struct {
 
 type gamePerf struct {
 	Last      time.Time `json:"last"`
+	Secs      float64   `json:"secs"`
 	CPU       stat      `json:"cpu"`
 	RAM       stat      `json:"ram"`
 	GPU       stat      `json:"gpu"`
@@ -67,7 +68,11 @@ func (b perfBook) add(titles []string, s sample, now time.Time) {
 			g = &gamePerf{}
 			b[t] = g
 		}
+		if g.Secs == 0 {
+			g.Secs = float64(g.CPU.N) * 30 // from a version that took a reading every 30 seconds
+		}
 		g.Last = now
+		g.Secs += perfInterval.Seconds()
 		g.CPU.add(s.cpu)
 		g.RAM.add(s.ramUsed)
 		g.RAMTotal = s.ramTotal
@@ -131,7 +136,7 @@ func (g *gamePerf) text(title string) string {
 	size := func(s stat, total float64) string {
 		return fmt.Sprintf("avg %.1f GB, peak %.1f of %.1f GB", s.avg(), s.Peak, total)
 	}
-	out := fmt.Sprintf("📈 %s (measured for %s)", title, humanDur(time.Duration(g.CPU.N)*perfInterval))
+	out := fmt.Sprintf("📈 %s (measured for %s)", title, humanDur(time.Duration(g.Secs)*time.Second))
 	if g.GPU.N > 0 {
 		out += "\nGPU: " + pct(g.GPU) +
 			fmt.Sprintf("\nGPU temp: avg %.0f°C, peak %.0f°C", g.Temp.avg(), g.Temp.Peak) +
@@ -144,7 +149,7 @@ func (g *gamePerf) text(title string) string {
 // limit names the part that probably holds the game back. Whole-CPU load can't show a single
 // busy core, so a CPU limit is only ever suggested, never stated.
 func (g *gamePerf) limit() string {
-	if g.CPU.N < perfMinimum {
+	if g.Secs < perfMinimum {
 		return "play a bit longer first (needs 10 minutes)"
 	}
 	var p []string

@@ -52,11 +52,27 @@ There is no CPU temperature: Windows doesn't provide a reliable one without inst
 ## Install
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
-2. Run `pcwatch.exe`, accept the administrator prompt and choose **1**.
-3. Paste the token, send your bot a message, enter the folder that contains your games,
-   then set a password for the commands.
+2. Run `PCWatch Desktop.exe`, click **Install or update** and accept the administrator prompt.
+3. The first time, a setup window asks for the token, your games folder and a password for the commands.
 
-Run `pcwatch.exe` again to add games, send a test message, update or uninstall.
+To update, run a newer `PCWatch Desktop.exe` and click **Update**. Your settings and charts stay.
+
+To uninstall, run `C:\Program Files\PCWatch\pcwatch.exe` and choose **5**.
+
+## The window
+
+- **Now:** live load, temperatures and network
+- **Games:** play time, and charts of load and temperature for every session, with the date and time and a mark
+  where something crashed. **All sessions** shows whether temperatures creep up.
+- **Drives:** free space and health
+- **Alerts:** the last 300
+- **Settings:** alerts, limits and game folders. Saving needs administrator approval.
+
+It only uses memory while it is open. It talks to the service over a private Windows pipe that can only read.
+The bot token is never shown.
+
+While a game is open, the service saves one line of numbers every 10 seconds, about 6 KB per hour, in
+`C:\ProgramData\PCWatch\sessions`. They stay on the PC and are deleted after a year.
 
 ## How games are detected
 
@@ -77,7 +93,7 @@ Each alert has its own setting: `notify_logins`, `notify_downloads`, `download_m
 
 ### Game stats
 
-While a game is open, PCWatch takes one reading every 30 seconds and keeps only averages and peaks. The numbers
+While a game is open, PCWatch takes one reading every 10 seconds. `/perf` shows the averages and peaks. The numbers
 cover the whole PC, not just the game. There is no FPS: that needs tracing every frame, which costs performance.
 
 ## Limits
@@ -94,7 +110,6 @@ cover the whole PC, not just the game. There is no FPS: that needs tracing every
 ## Build
 
 ```
-go mod tidy
-go test .
-GOOS=windows go build -trimpath -ldflags="-s -w" -o pcwatch.exe .
+go test ./...
+./build.sh
 ```
