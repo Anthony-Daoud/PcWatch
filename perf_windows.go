@@ -13,12 +13,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sampler takes one reading every 30 seconds while a game is open, and holds nothing open otherwise.
+// sampler takes one reading every 10 seconds while a game is open, and holds nothing open otherwise.
 type sampler struct {
 	last        time.Time
 	idle, total uint64
 	gpu         *nvml
 	noGPU       bool
+	smi         sample // last answer of nvidia-smi, which is too heavy to ask often
+	smiAt       time.Time
 }
 
 // tick returns a sample when one is due.
@@ -68,6 +70,11 @@ func (s *sampler) readGPU(out *sample) {
 		s.gpu.close() // for example after a driver crash: connect again next time
 		s.gpu = nil
 	}
+	if time.Since(s.smiAt) < 30*time.Second {
+		out.hasGPU, out.gpu, out.temp, out.vramUsed, out.vramTotal = s.smi.hasGPU, s.smi.gpu, s.smi.temp, s.smi.vramUsed, s.smi.vramTotal
+		return
+	}
+	defer func() { s.smi, s.smiAt = *out, time.Now() }()
 	text, err := runSys("nvidia-smi.exe", "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total", "--format=csv,noheader,nounits")
 	if err != nil {
 		s.noGPU = errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound)

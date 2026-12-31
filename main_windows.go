@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,19 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "shot" { // started by /screenshot
 		os.Exit(shotHelper())
+	}
+	if len(os.Args) > 1 {
+		if f, ok := adminTasks[os.Args[1]]; ok { // started by the desktop window, after Windows asked
+			if err := f(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				if f, e := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0o600); e == nil {
+					logOut = f
+					logf("%s: %v", os.Args[1], err)
+				}
+				os.Exit(1)
+			}
+			return
+		}
 	}
 	if len(os.Args) > 1 && os.Args[1] == "run" { // foreground mode, for debugging
 		w, err := newWatcher(cfgFile, stFile)
@@ -134,7 +148,7 @@ func menu() {
 		var err error
 		switch ask(">") {
 		case "1":
-			err = install()
+			err = install(false)
 		case "2":
 			err = addPath(false)
 		case "3":
@@ -145,7 +159,9 @@ func menu() {
 				err = sendTest(c)
 			}
 		case "5":
-			err = uninstall()
+			if yes("Remove PCWatch and its settings? [y/n]") {
+				err = uninstall()
+			}
 		case "6":
 			var c Config
 			if c, err = loadConfig(cfgFile); err == nil {
@@ -277,7 +293,56 @@ func secureDir(dir string) error {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
 }
 
-func install() error {
+// adminTasks are the only changes the desktop window can ask for. Each needs administrator
+// rights, which Windows asks about before this starts.
+var adminTasks = map[string]func() error{
+	"update": func() error { return install(true) },
+	"set": func() error {
+		if len(os.Args) != 3 {
+			return errors.New("no settings given")
+		}
+		b, err := base64.StdEncoding.DecodeString(os.Args[2])
+		if err != nil {
+			return err
+		}
+		c, err := loadConfig(cfgFile)
+		if err != nil {
+			return err
+		}
+		if c, err = applySettings(c, b); err != nil {
+			return err
+		}
+		return writeJSON(cfgFile, c)
+	},
+	"setup": func() error {
+		err := install(false)
+		if err != nil {
+			fmt.Println("\nERROR:", err)
+		}
+		ask("Press Enter to close.")
+		return err
+	},
+	"password": func() error {
+		c, err := loadConfig(cfgFile)
+		if err == nil {
+			err = setPassword(&c)
+		}
+		if err == nil {
+			err = writeJSON(cfgFile, c)
+		}
+		return err
+	},
+	"clear-charts": func() error {
+		files, err := filepath.Glob(filepath.Join(dataDir, "sessions", "*.pcw"))
+		for _, f := range files {
+			err = errors.Join(err, os.Remove(f))
+		}
+		return err
+	},
+}
+
+// install asks for what is missing. With quiet it only updates an existing installation.
+func install(quiet bool) error {
 	if err := secureDir(dataDir); err != nil {
 		return fmt.Errorf("securing %s: %w", dataDir, err)
 	}
@@ -285,6 +350,9 @@ func install() error {
 	if err != nil {
 		if _, statErr := os.Stat(cfgFile); statErr == nil {
 			return err // a broken config is yours to fix, not ours to overwrite
+		}
+		if quiet {
+			return errors.New("PCWatch isn't set up yet")
 		}
 		if err := setupTelegram(&c); err != nil {
 			return err
@@ -302,7 +370,7 @@ func install() error {
 			return err
 		}
 	}
-	if c.Password == "" {
+	if c.Password == "" && !quiet {
 		if err := setPassword(&c); err != nil {
 			return err
 		}
@@ -310,8 +378,10 @@ func install() error {
 			return err
 		}
 	}
-	if err := sendTest(c); err != nil {
-		return err
+	if !quiet {
+		if err := sendTest(c); err != nil {
+			return err
+		}
 	}
 
 	m, err := mgr.Connect()
@@ -399,9 +469,6 @@ func stopService(s *mgr.Service) error {
 }
 
 func uninstall() error {
-	if !yes("Remove PCWatch and its settings? [y/n]") {
-		return nil
-	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -416,9 +483,21 @@ func uninstall() error {
 			return err
 		}
 	}
-	for _, f := range []string{cfgFile, stFile, stFile + ".tmp", cfgFile + ".tmp", logFile, logFile + ".old", instExe} {
+	for _, f := range []string{cfgFile, stFile, stFile + ".tmp", cfgFile + ".tmp", logFile, logFile + ".old", instExe,
+		filepath.Join(dataDir, "alerts.json"), filepath.Join(instDir, "pcwatch-new.exe"), filepath.Join(instDir, "PCWatch Desktop.exe")} {
 		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
 			fmt.Println("Could not remove", f, "-", err)
+		}
+	}
+	if old, _ := filepath.Glob(filepath.Join(dataDir, "sessions", "*.pcw")); true {
+		for _, f := range old {
+			os.Remove(f)
+		}
+	}
+	os.Remove(filepath.Join(dataDir, "sessions"))
+	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_PublicDesktop, windows.FOLDERID_CommonPrograms} {
+		if p, err := windows.KnownFolderPath(id, 0); err == nil {
+			os.Remove(filepath.Join(p, "PCWatch.lnk"))
 		}
 	}
 	os.Remove(dataDir) // only succeeds when empty
