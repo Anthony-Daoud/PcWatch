@@ -198,12 +198,12 @@ func (b *Bot) exec(ctx context.Context, text string) {
 	case "/screenshot":
 	case "/driver": // asks the internet, so it must not hold up other commands
 		logf("command: /driver")
-		go func() { b.reply(ctx, b.act.Driver(ctx), nil) }()
+		later(ctx, func(ctx context.Context) { b.reply(ctx, b.act.Driver(ctx), nil) })
 		return
 	case "/net":
 		logf("command: /net")
 		b.reply(ctx, "Testing, this takes up to 20 seconds...", nil)
-		go func() { b.reply(ctx, b.act.Net(ctx), nil) }()
+		later(ctx, func(ctx context.Context) { b.reply(ctx, b.act.Net(ctx), nil) })
 		return
 	case "/update":
 		logf("command: /update")
@@ -215,11 +215,11 @@ func (b *Bot) exec(ctx context.Context, text string) {
 			b.reply(ctx, "You have the latest version.", nil)
 		default:
 			q, buttons := b.askFirst("Install version "+version+"? PCWatch restarts, and then asks for your password again.", "Install it", b.now(), func() string {
-				go func() {
+				later(ctx, func(ctx context.Context) {
 					if err := start(ctx); err != nil {
 						b.reply(ctx, "❌ Update failed: "+err.Error(), nil)
 					}
-				}()
+				})
 				return "⬇️ Downloading version " + version + ". You'll get a message when it's installed."
 			})
 			b.reply(ctx, q, buttons)
@@ -243,6 +243,16 @@ func (b *Bot) exec(ctx context.Context, text string) {
 			return
 		}
 	}
+}
+
+// later runs something slow without holding up other commands. The context it came from ends
+// with the next look for messages, so it gets its own.
+func later(ctx context.Context, f func(context.Context)) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Minute)
+		defer cancel()
+		f(ctx)
+	}()
 }
 
 // splitShots reads pictures that each follow their own 4-byte length.

@@ -61,6 +61,7 @@ type app struct {
 	data     *link.Session
 	reads    []link.Reading
 	hidden   map[string]bool
+	viewing  int // which pair of charts
 	drives   *link.Drives
 	alerts   []link.Alert
 	saved    *link.Settings
@@ -341,7 +342,7 @@ func (a *app) banner(c *canvas, x, y, w float64) float64 {
 	switch {
 	case a.message != "":
 		text = a.message
-	case a.now != nil && link.CompareVersions(a.now.Version, link.Version) > 0:
+	case a.now != nil && link.Newer(a.now.Version, link.Version):
 		text = "PCWatch was updated. Close this window and open it again."
 	case a.now != nil && a.now.Version != link.Version && hasService():
 		text, button = "The PCWatch service is older than this window.", "Update"
@@ -399,6 +400,9 @@ func (a *app) drawNow(c *canvas, x, y, w float64) float64 {
 	line := n.PC + ", on for " + duration(time.Duration(n.UpSecs)*time.Second)
 	if len(n.Playing) > 0 {
 		line += ". Playing " + strings.Join(n.Playing, ", ")
+		if n.FPS > 0 {
+			line += fmt.Sprintf(" at %.0f FPS", n.FPS)
+		}
 	}
 	if n.Muted != "" {
 		line += ". Alerts paused until " + n.Muted
@@ -410,10 +414,20 @@ func (a *app) drawNow(c *canvas, x, y, w float64) float64 {
 		share            float64
 		col              color
 	}
-	tiles := []tile{{"CPU", fmt.Sprintf("%.0f%%", n.CPU), "of all cores", n.CPU / 100, cCPU},
+	cpuSub, gpuSub := "of all cores", fmt.Sprintf("%.0f°C", n.GPUTemp)
+	if n.CPUWatts > 0 {
+		cpuSub = fmt.Sprintf("%.0f W", n.CPUWatts)
+	}
+	if n.GPUWatts > 0 {
+		gpuSub += fmt.Sprintf(", %.0f W", n.GPUWatts)
+	}
+	if n.MilliVolts > 0 {
+		gpuSub += fmt.Sprintf(", %.0f mV", n.MilliVolts)
+	}
+	tiles := []tile{{"CPU", fmt.Sprintf("%.0f%%", n.CPU), cpuSub, n.CPU / 100, cCPU},
 		{"RAM", fmt.Sprintf("%.0f%%", 100*n.RAMUsed/max(n.RAMTotal, 1)), fmt.Sprintf("%.1f of %.1f GB", n.RAMUsed, n.RAMTotal), n.RAMUsed / max(n.RAMTotal, 1), cRAM}}
 	if n.HasGPU {
-		tiles = append([]tile{{"GPU", fmt.Sprintf("%.0f%%", n.GPU), fmt.Sprintf("%.0f°C", n.GPUTemp), n.GPU / 100, cGPU}}, tiles...)
+		tiles = append([]tile{{"GPU", fmt.Sprintf("%.0f%%", n.GPU), gpuSub, n.GPU / 100, cGPU}}, tiles...)
 		tiles = append(tiles, tile{"VRAM", fmt.Sprintf("%.0f%%", 100*n.VRAMUsed/max(n.VRAMTotal, 1)), fmt.Sprintf("%.1f of %.1f GB", n.VRAMUsed, n.VRAMTotal), n.VRAMUsed / max(n.VRAMTotal, 1), cVRAM})
 	}
 	tw := (w - 12*float64(len(tiles)-1)) / float64(len(tiles))
@@ -531,14 +545,18 @@ func (a *app) drawGames(c *canvas, x, y, w, h float64) float64 {
 	when := s.Start.Local().Format("Mon 2 Jan 2006, 15:04") + " to " + s.End.Local().Format("15:04") + "  (" + duration(s.End.Sub(s.Start)) + ")"
 	a.arrow(c, "‹", x, y, a.sess < len(g.Sessions)-1, func() { a.step(1) })
 	a.arrow(c, "›", x+34, y, a.sess > 0, func() { a.step(-1) })
-	c.text(when, x+76, y, w-76, 28, 14, false, cInk, left)
+	c.text(when, x+76, y, w-330, 28, 14, false, cInk, left)
+	for i, n := range views {
+		a.tab(c, n, x+w-246+float64(i)*84, y, 78, a.viewing == i, func() { a.viewing = i })
+		a.hits[len(a.hits)-1].label = n
+	}
 	y += 40
 	h -= 40
 	if len(a.reads) == 0 {
 		c.text("Loading...", x, y, w, 40, 13, false, cInk2, left)
 		return y + h
 	}
-	load, temp := sessionCharts(a.data, a.reads)
+	load, temp := sessionCharts(a.data, a.reads, a.viewing)
 	ph := (h - 12) / 2
 	load.top, load.bottom = y, y+h
 	temp.top, temp.bottom = y, y+h
@@ -547,8 +565,11 @@ func (a *app) drawGames(c *canvas, x, y, w, h float64) float64 {
 	return y + h
 }
 
-// sessionCharts turns readings into the two charts: load in %, and temperature in °C.
-func sessionCharts(d *link.Session, rs []link.Reading) (load, temp chart) {
+// views are the pairs of charts for one session.
+var views = []string{"Load", "FPS", "Power"}
+
+// sessionCharts turns readings into two charts. Each keeps to one unit.
+func sessionCharts(d *link.Session, rs []link.Reading, view int) (load, temp chart) {
 	known := func(b uint8) float64 {
 		if b == link.Unknown {
 			return math.NaN()
@@ -590,6 +611,29 @@ func sessionCharts(d *link.Session, rs []link.Reading) (load, temp chart) {
 		if i < 2 {
 			temp.series = append(temp.series, series{name, []color{cDriveA, cDriveB}[i], col(func(r link.Reading) float64 { return known(r.Temps[i]) })})
 		}
+	}
+	some := func(f func(link.Reading) float64) []float64 {
+		return col(func(r link.Reading) float64 {
+			if v := f(r); v > 0 {
+				return v
+			}
+			return math.NaN()
+		})
+	}
+	other := func(title, unit, empty string, s ...series) chart {
+		return chart{title: title, unit: unit, empty: empty, x: x, breaks: 45, ticks: ticks, pointTag: tag, marks: marks, series: s}
+	}
+	switch view {
+	case 1:
+		load, temp = other("Frames per second", "", "No FPS in this session. It's measured from version 1.0 on, when switched on in Settings.",
+			series{"Average", cGPU, some(func(r link.Reading) float64 { return r.FPS })},
+			series{"1% low", cCPU, some(func(r link.Reading) float64 { return r.Low })}), load
+	case 2:
+		load = other("Power", " W", "No power readings in this session.",
+			series{"GPU", cGPU, some(func(r link.Reading) float64 { return r.GPUWatts })},
+			series{"CPU", cCPU, some(func(r link.Reading) float64 { return r.CPUWatts })})
+		temp = other("GPU voltage", " mV", "No voltage readings in this session.",
+			series{"GPU", cGPU, some(func(r link.Reading) float64 { return r.MilliVolts })})
 	}
 	load.series, temp.series = known2(load.series), known2(temp.series)
 	load.scale()
@@ -641,7 +685,7 @@ func (a *app) drawTrend(c *canvas, g *link.Game, x, y, w, h float64) {
 	cols := []struct {
 		t  string
 		at float64
-	}{{"Session", 16}, {"Length", w * 0.36}, {"GPU avg", w * 0.54}, {"CPU avg", w * 0.66}, {"Peak temp", w * 0.77}, {"Driver", w * 0.89}}
+	}{{"Session", 16}, {"Length", w * 0.27}, {"FPS", w * 0.42}, {"1% low", w * 0.5}, {"GPU", w * 0.6}, {"CPU", w * 0.69}, {"Peak temp", w * 0.77}, {"Driver", w * 0.89}}
 	for _, k := range cols {
 		c.text(k.t, x+k.at, y+8, w/4, 20, 12, false, cInk2, left)
 	}
@@ -659,7 +703,7 @@ func (a *app) drawTrend(c *canvas, g *link.Game, x, y, w, h float64) {
 		if a.on(x+6, ry, w-12, 28, func() { a.sess, a.data, a.reads = i, nil, nil; a.load() }) {
 			c.round(x+6, ry, w-12, 28, 6, cHover)
 		}
-		for j, t := range []string{s.Start.Local().Format("Mon 2 Jan, 15:04"), duration(s.End.Sub(s.Start)), num(s.GPU, "%"), num(s.CPU, "%"), num(s.PeakTemp, "°C"), s.Driver} {
+		for j, t := range []string{s.Start.Local().Format("Mon 2 Jan, 15:04"), duration(s.End.Sub(s.Start)), num(s.FPS, ""), num(s.Low, ""), num(s.GPU, "%"), num(s.CPU, "%"), num(s.PeakTemp, "°C"), s.Driver} {
 			c.text(t, x+cols[j].at, ry, w/3.2, 28, 13, false, cInk, left)
 		}
 	}
@@ -717,6 +761,10 @@ func (a *app) plot(c *canvas, ch *chart, x, y, w, h float64) {
 	}
 	px, py, pw, ph := x+52, y+42, w-72, h-42-30
 	if ph < 30 || pw < 50 {
+		return
+	}
+	if ch.empty != "" && len(ch.series) == 0 {
+		c.para(ch.empty, px, py+ph/2-20, pw, 60, 13, cInk2)
 		return
 	}
 	if len(ch.x) < 2 && !ch.dots {
@@ -923,6 +971,9 @@ func (a *app) drawSettings(c *canvas, x, y, w float64) float64 {
 	head := func(s string) { c.text(s, x, y, w, 24, 14, true, cInk, left); y += 32 }
 	head("Telegram commands")
 	a.toggles(c, x, &y, w, []toggle{{"Answer commands", "/status, /load, /shutdown and the others", &e.Commands}})
+	y += 20
+	head("Games")
+	a.toggles(c, x, &y, w, []toggle{{"Measure FPS", "only while a game is open", &e.MeasureFPS}})
 	y += 20
 	alerts := []toggle{
 		{"PC on, shutdown and restart", "", &e.Power},

@@ -98,6 +98,8 @@ type driverGame struct {
 	Secs float64 `json:"secs"`
 	GPU  stat    `json:"gpu"`
 	Temp stat    `json:"temp"`
+	FPS  stat    `json:"fps"`
+	Low  stat    `json:"low"`
 }
 
 type driverStats struct {
@@ -133,24 +135,29 @@ func (b driverBook) order() []string {
 	return v
 }
 
-func (b driverBook) add(version string, titles []string, s sample, now time.Time) {
+// add counts a sample for one game. With two games open, the time played counts once.
+func (b driverBook) add(version, t string, s sample, count bool, now time.Time) {
 	if version == "" || !s.hasGPU {
 		return
 	}
 	d := b.get(version, now)
-	d.Secs += perfInterval.Seconds()
-	for _, t := range titles {
-		g := d.Games[t]
-		if g == nil {
-			if len(d.Games) >= perfMaxGames {
-				continue
-			}
-			g = &driverGame{}
-			d.Games[t] = g
+	if count {
+		d.Secs += perfInterval.Seconds()
+	}
+	g := d.Games[t]
+	if g == nil {
+		if len(d.Games) >= perfMaxGames {
+			return
 		}
-		g.Secs += perfInterval.Seconds()
-		g.GPU.add(s.gpu)
-		g.Temp.add(s.temp)
+		g = &driverGame{}
+		d.Games[t] = g
+	}
+	g.Secs += perfInterval.Seconds()
+	g.GPU.add(s.gpu)
+	g.Temp.add(s.temp)
+	if s.fps > 0 {
+		g.FPS.add(s.fps)
+		g.Low.add(s.low)
 	}
 }
 
@@ -182,7 +189,11 @@ func (b driverBook) compare(current string) string {
 	sort.Slice(names, func(i, j int) bool { return now.Games[names[i]].Secs > now.Games[names[j]].Secs })
 	for _, t := range names[:min(len(names), 8)] {
 		g, o := now.Games[t], was.Games[t]
-		out += fmt.Sprintf("\n%s: GPU %.0f%%, %.0f°C (was %.0f%%, %.0f°C)", t, g.GPU.avg(), g.Temp.avg(), o.GPU.avg(), o.Temp.avg())
+		out += "\n" + t + ":"
+		if g.FPS.N > 0 && o.FPS.N > 0 {
+			out += fmt.Sprintf(" %.0f FPS, 1%% low %.0f (was %.0f, %.0f),", g.FPS.avg(), g.Low.avg(), o.FPS.avg(), o.Low.avg())
+		}
+		out += fmt.Sprintf(" GPU %.0f%%, %.0f°C (was %.0f%%, %.0f°C)", g.GPU.avg(), g.Temp.avg(), o.GPU.avg(), o.Temp.avg())
 	}
 	if len(names) == 0 {
 		return out + "\nNo game was played for 10 minutes on both yet."

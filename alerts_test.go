@@ -35,9 +35,9 @@ func TestEveryAlertHasItsOwnSwitch(t *testing.T) {
 				owner[k] = name
 			}
 		}
-		if want := 1; name == "commands" {
+		if want := 1; name == "commands" || name == "measure_fps" {
 			if off != 0 {
-				t.Error("commands is not an alert")
+				t.Errorf("%s is not an alert", name)
 			}
 		} else if off != want {
 			t.Errorf("%s switches %d alerts", name, off)

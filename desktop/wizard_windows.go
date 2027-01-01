@@ -178,6 +178,8 @@ func (z *wizard) install(a *app) {
 			a.message += " PCWatch is on your desktop now."
 		}
 		a.saved, a.games = nil, nil
+		page := a.page
+		go a.fetch(page)
 		a.wake()
 	})
 }

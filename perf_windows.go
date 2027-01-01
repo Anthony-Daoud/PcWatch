@@ -21,6 +21,8 @@ type sampler struct {
 	noGPU       bool
 	smi         sample // last answer of nvidia-smi, which is too heavy to ask often
 	smiAt       time.Time
+	cpuPower    cpuPower
+	volts       gpuVolts
 }
 
 // tick returns a sample when one is due.
@@ -36,6 +38,7 @@ func (s *sampler) tick(playing bool, now time.Time) (out sample, ok bool) {
 	idle, total := cpuTimes()
 	pIdle, pTotal, fresh := s.idle, s.total, s.last.IsZero() || gap < 0 || gap > 2*perfInterval
 	s.idle, s.total, s.last = idle, total, now
+	watts := s.cpuPower.watts()
 	if fresh || total <= pTotal { // game just opened, or the PC slept: only start measuring
 		return out, false
 	}
@@ -43,12 +46,18 @@ func (s *sampler) tick(playing bool, now time.Time) (out sample, ok bool) {
 	out.cpu = 100 * (1 - float64(diff(idle, pIdle))/float64(total-pTotal))
 	used, all := ram()
 	out.ramUsed, out.ramTotal = float64(used)/gb, float64(all)/gb
+	out.cpuWatts = watts
 	s.readGPU(&out)
+	if out.hasGPU {
+		out.milliVolts = s.volts.milliVolts()
+	}
 	return out, true
 }
 
 func (s *sampler) stop() {
 	s.last, s.noGPU = time.Time{}, false
+	s.cpuPower.close()
+	s.volts.close()
 	if s.gpu != nil {
 		s.gpu.close()
 		s.gpu = nil
@@ -101,6 +110,7 @@ func (s *sampler) readGPU(out *sample) {
 type nvml struct {
 	dll                                     windows.Handle
 	shutdown, count, handle, util, tmp, mem uintptr
+	watts                                   uintptr // missing on some cards
 }
 
 func openNVML() (*nvml, error) {
@@ -118,6 +128,7 @@ func openNVML() (*nvml, error) {
 			return nil, err
 		}
 	}
+	n.watts, _ = windows.GetProcAddress(h, "nvmlDeviceGetPowerUsage")
 	if r, _, _ := syscall.SyscallN(start); r != 0 {
 		windows.FreeLibrary(h)
 		return nil, errors.New("nvml did not start")
@@ -154,6 +165,13 @@ func (n *nvml) read(out *sample) bool {
 			const gb = 1 << 30
 			out.hasGPU, out.gpu, out.temp = true, float64(use.GPU), float64(temp)
 			out.vramUsed, out.vramTotal = float64(mem.Used)/gb, float64(mem.Total)/gb
+			out.gpuWatts = 0
+			var mw uint32
+			if n.watts != 0 {
+				if r, _, _ := syscall.SyscallN(n.watts, dev, uintptr(unsafe.Pointer(&mw))); r == 0 {
+					out.gpuWatts = float64(mw) / 1000
+				}
+			}
 		}
 	}
 	return out.hasGPU

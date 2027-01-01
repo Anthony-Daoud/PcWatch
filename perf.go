@@ -42,6 +42,9 @@ type sample struct {
 	hasGPU              bool
 	gpu, temp           float64
 	vramUsed, vramTotal float64 // GB
+	fps, low            float64 // these and the next are 0 when unknown
+	gpuWatts, cpuWatts  float64
+	milliVolts          float64 // graphics core
 }
 
 type gamePerf struct {
@@ -52,6 +55,11 @@ type gamePerf struct {
 	GPU       stat      `json:"gpu"`
 	Temp      stat      `json:"temp"`
 	VRAM      stat      `json:"vram"`
+	FPS       stat      `json:"fps"`
+	Low       stat      `json:"low"`
+	GPUWatts  stat      `json:"gpu_watts"`
+	CPUWatts  stat      `json:"cpu_watts"`
+	Volts     stat      `json:"millivolts"`
 	RAMTotal  float64   `json:"ram_total"`
 	VRAMTotal float64   `json:"vram_total"`
 }
@@ -76,6 +84,11 @@ func (b perfBook) add(titles []string, s sample, now time.Time) {
 		g.CPU.add(s.cpu)
 		g.RAM.add(s.ramUsed)
 		g.RAMTotal = s.ramTotal
+		for v, to := range map[*stat]float64{&g.FPS: s.fps, &g.Low: s.low, &g.GPUWatts: s.gpuWatts, &g.CPUWatts: s.cpuWatts, &g.Volts: s.milliVolts} {
+			if to > 0 {
+				v.add(to)
+			}
+		}
 		if s.hasGPU {
 			g.GPU.add(s.gpu)
 			g.Temp.add(s.temp)
@@ -137,10 +150,23 @@ func (g *gamePerf) text(title string) string {
 		return fmt.Sprintf("avg %.1f GB, peak %.1f of %.1f GB", s.avg(), s.Peak, total)
 	}
 	out := fmt.Sprintf("📈 %s (measured for %s)", title, humanDur(time.Duration(g.Secs)*time.Second))
+	if g.FPS.N > 0 {
+		out += fmt.Sprintf("\nFPS: avg %.0f, 1%% low %.0f", g.FPS.avg(), g.Low.avg())
+	}
 	if g.GPU.N > 0 {
 		out += "\nGPU: " + pct(g.GPU) +
 			fmt.Sprintf("\nGPU temp: avg %.0f°C, peak %.0f°C", g.Temp.avg(), g.Temp.Peak) +
 			"\nVRAM: " + size(g.VRAM, g.VRAMTotal)
+	}
+	watts := func(s stat) string { return fmt.Sprintf("avg %.0f W, peak %.0f W", s.avg(), s.Peak) }
+	if g.GPUWatts.N > 0 {
+		out += "\nGPU power: " + watts(g.GPUWatts)
+		if g.Volts.N > 0 {
+			out += fmt.Sprintf(", %.0f mV", g.Volts.avg())
+		}
+	}
+	if g.CPUWatts.N > 0 {
+		out += "\nCPU power: " + watts(g.CPUWatts)
 	}
 	out += "\nCPU: " + pct(g.CPU) + "\nRAM: " + size(g.RAM, g.RAMTotal)
 	return out + "\nLikely limit: " + g.limit()

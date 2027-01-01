@@ -45,6 +45,7 @@ func (r *recorder) add(titles []string, s sample, temps []link.Temp, driver stri
 	if s.hasGPU {
 		rd.GPU, rd.GPUTemp = link.Percent(s.gpu), link.Celsius(s.temp)
 	}
+	rd.FPS, rd.Low, rd.GPUWatts, rd.CPUWatts, rd.MilliVolts = s.fps, s.low, s.gpuWatts, s.cpuWatts, s.milliVolts
 	var names []string
 	for i := range rd.Temps {
 		rd.Temps[i] = link.Unknown

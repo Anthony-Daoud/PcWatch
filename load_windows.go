@@ -175,6 +175,9 @@ func loadText() string {
 	for _, d := range disks {
 		d.a = d.counters()
 	}
+	var power cpuPower
+	defer power.close()
+	power.watts()
 	start := time.Now()
 	time.Sleep(time.Second)
 	i1, t1 := cpuTimes()
@@ -186,7 +189,11 @@ func loadText() string {
 
 	var l []string
 	if t1 > t0 {
-		l = append(l, fmt.Sprintf("CPU: %.0f%%", 100*(1-float64(diff(i1, i0))/float64(t1-t0))))
+		c := fmt.Sprintf("CPU: %.0f%%", 100*(1-float64(diff(i1, i0))/float64(t1-t0)))
+		if w := power.watts(); w > 0 {
+			c += fmt.Sprintf(", %.0f W", w)
+		}
+		l = append(l, c)
 	}
 	if used, total := ram(); total > 0 {
 		l = append(l, fmt.Sprintf("RAM: %.0f%%, %s of %s", 100*float64(used)/float64(total), sizeText(used), sizeText(total)))

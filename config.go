@@ -32,6 +32,7 @@ type Config struct {
 	PCErrors        bool     `json:"notify_pc_errors"`
 	AppCrashes      bool     `json:"notify_app_crashes"`
 	Commands        bool     `json:"commands"`
+	MeasureFPS      bool     `json:"measure_fps"`
 	Logins          bool     `json:"notify_logins"`
 	Weekly          bool     `json:"weekly_summary"`
 	Downloads       bool     `json:"notify_downloads"`
@@ -47,7 +48,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	host, _ := os.Hostname()
-	return Config{PCName: host, UseGameBar: true, NotifySleep: true, Power: true, GameAlerts: true, WrongPassword: true, DriverNews: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, AppCrashes: true, Commands: true, Logins: true, Weekly: true, Downloads: true,
+	return Config{PCName: host, UseGameBar: true, NotifySleep: true, Power: true, GameAlerts: true, WrongPassword: true, DriverNews: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, AppCrashes: true, Commands: true, MeasureFPS: true, Logins: true, Weekly: true, Downloads: true,
 		DownloadMinMB: 100, DownloadFolders: []string{}, GPUHot: 85, SSDHot: 70, DriveHealth: true,
 		LowDiskGB: 20, CritDiskGB: 5, GameFolders: []string{}, Games: []string{}, IgnoreExes: []string{}}
 }

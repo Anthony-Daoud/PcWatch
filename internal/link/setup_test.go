@@ -85,3 +85,14 @@ func TestCompareVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestTestVersionsAreOlder(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"1.0.0", "2.1.0", true}, {"2.1.0", "1.0.0", false}, {"1.0.1", "1.0.0", true}, {"1.0.0", "1.0.0", false}, {"2.1.0", "2.0.0", true}, {"3.0.0", "1.9.0", true}} {
+		if got := Newer(c.a, c.b); got != c.want {
+			t.Error(c)
+		}
+	}
+}

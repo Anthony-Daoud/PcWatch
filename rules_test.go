@@ -45,7 +45,7 @@ func TestTracker(t *testing.T) {
 		now = now.Add(d)
 		return strings.Join(g.update(p, m, now), ";")
 	}
-	old, new := proc{"old", now.Add(-time.Hour)}, proc{"new", now}
+	old, new := proc{exe: "old", started: now.Add(-time.Hour)}, proc{exe: "new", started: now}
 	if r := step(0, old); r != "" {
 		t.Fatal("already-open games must not be announced", r)
 	}

@@ -62,7 +62,7 @@ func newestRelease(b []byte) (release, error) {
 				c.Sig = a.URL
 			}
 		}
-		if c.Exe != "" && c.Sig != "" && link.CompareVersions(c.Version, best.Version) > 0 {
+		if c.Exe != "" && c.Sig != "" && (best.Version == "" || link.Newer(c.Version, best.Version)) {
 			best = c
 		}
 	}
@@ -87,7 +87,7 @@ func checkUpdate(key string, want, current string, exe, sigFile []byte) error {
 		return errors.New("the signature is wrong, so nothing was installed")
 	case hex.EncodeToString(sum[:]) != s.SHA256:
 		return errors.New("the download doesn't match its signature, so nothing was installed")
-	case s.Version != want || link.CompareVersions(s.Version, current) <= 0:
+	case s.Version != want || !link.Newer(s.Version, current):
 		return fmt.Errorf("the signed file is version %s, which isn't the update", s.Version)
 	}
 	return nil
