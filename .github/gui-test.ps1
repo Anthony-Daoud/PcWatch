@@ -46,7 +46,7 @@ Stop-Process -Name g2
 
 $before = Get-Content $conf -Raw | ConvertFrom-Json
 function B64($t) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t)) }
-$ok = '{"game_folders":["C:\\Games","D:\\More Games"],"games":[],"notify_sleep":false,"notify_app_crashes":true,"commands":true,"notify_logins":true,"weekly_summary":true,"notify_downloads":true,"download_min_mb":100,"gpu_hot_c":90,"ssd_hot_c":70,"notify_drive_health":true,"low_disk_gb":20}'
+$ok = '{"game_folders":["C:\\Games","D:\\More Games"],"games":[],"notify_sleep":false,"notify_app_crashes":true,"commands":true,"measure_fps":true,"notify_logins":true,"weekly_summary":true,"notify_downloads":true,"download_min_mb":100,"gpu_hot_c":90,"ssd_hot_c":70,"notify_drive_health":true,"low_disk_gb":20}'
 & $pw set (B64 $ok); "set: exit $LASTEXITCODE"
 & $pw set (B64 ($ok -replace '^\{', '{"bot_token":"STOLEN",')) 2>&1 | Out-Null; "set a new bot token: exit $LASTEXITCODE"
 & $pw set (B64 ($ok -replace '"gpu_hot_c":90', '"gpu_hot_c":9000')) 2>&1 | Out-Null; "set 9000 degrees: exit $LASTEXITCODE"
@@ -97,6 +97,23 @@ New-Item $reg -Force | Out-Null
 Set-ItemProperty $reg ProviderName 'NVIDIA'; Set-ItemProperty $reg DriverDesc 'NVIDIA GeForce RTX 4060 Ti'; Set-ItemProperty $reg DriverVersion '32.0.15.6109'
 Start-Sleep 15
 Say '/status'; Say 'correct horse'
+"energy counters: $((Get-Counter -ListSet 'Energy Meter' -ErrorAction SilentlyContinue).PathsWithInstances -join ' ')"
+gcc -O1 -o d3d.exe .github/d3d.c -ld3d11 -lwinmm; "d3d build: $LASTEXITCODE"
+gcc -shared -o C:\Windows\System32\nvapi64.dll .github/nvapi.c; "nvapi build: $LASTEXITCODE"
+New-Item -ItemType Directory -Force 'D:\More Games\Frame Game' | Out-Null; Copy-Item d3d.exe 'D:\More Games\Frame Game\frames.exe'
+$s = Get-Process pcwatch
+Start-Process 'D:\More Games\Frame Game\frames.exe' -ArgumentList '60 50'; Start-Sleep 12; $s.Refresh(); $s1 = $s.CPU; Start-Sleep 33; $s.Refresh()
+"60 FPS game: service used $([math]::Round($s.CPU-$s1,3))s cpu in 33s, trace running: $([bool](logman query 'PCWatch frames' -ets | Select-String 'PCWatch frames'))"
+Start-Sleep 8; "program says $(Get-Content d3d.txt) FPS"
+Say '/perf frame'
+Say '/load'
+Start-Process 'D:\More Games\Frame Game\frames.exe' -ArgumentList '240 50'; Start-Sleep 12; $s.Refresh(); $s1 = $s.CPU; Start-Sleep 33; $s.Refresh()
+"240 FPS game: service used $([math]::Round($s.CPU-$s1,3))s cpu in 33s, working set $([math]::Round($s.WorkingSet64/1MB,1)) MB"
+Start-Sleep 8; "program says $(Get-Content d3d.txt) FPS"
+$g = ((Ask '{"get":"games"}') | ConvertFrom-Json).data | Where-Object title -eq 'Frame Game'
+$g.sessions | ForEach-Object { "session: fps $([math]::Round($_.fps,1)), low $([math]::Round($_.low,1)), gpu $($_.gpu_watts) W" }
+Start-Sleep 20; "trace after the game: $([bool](logman query 'PCWatch frames' -ets 2>$null | Select-String 'PCWatch frames'))"
+Remove-Item C:\Windows\System32\nvapi64.dll; "nvapi released: $(-not (Test-Path C:\Windows\System32\nvapi64.dll))"
 Say '/driver'; Start-Sleep 12
 Say '/net'; Start-Sleep 20
 Remove-Item $reg -Recurse
@@ -116,7 +133,10 @@ $env:APPDATA_OLD = $env:APPDATA; 'test' | Set-Content t.exe
 Start-Process .\demo\demo.exe; Start-Sleep 8; Front; Key 2; Start-Sleep 3
 [U]::SetWindowPos($script:w, [IntPtr](-1), 0, 0, 1016, 740, 0x40) | Out-Null
 [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 760, 330; Start-Sleep 2; Shot 'games' 1016 740
+Add-Type 'using System;using System.Runtime.InteropServices;public class M{[DllImport("user32.dll")]public static extern void mouse_event(int f,int x,int y,int d,IntPtr e);}'
+[Windows.Forms.Cursor]::Position = New-Object Drawing.Point 840, 164; Start-Sleep 1; [M]::mouse_event(2,0,0,0,[IntPtr]0); [M]::mouse_event(4,0,0,0,[IntPtr]0); Start-Sleep 1; [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 640, 330; Start-Sleep 1; Shot 'fps' 1016 740
+[Windows.Forms.Cursor]::Position = New-Object Drawing.Point 920, 164; Start-Sleep 1; [M]::mouse_event(2,0,0,0,[IntPtr]0); [M]::mouse_event(4,0,0,0,[IntPtr]0); Start-Sleep 1; [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 640, 330; Start-Sleep 1; Shot 'power' 1016 740
 Key 5; [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 100, 500; Start-Sleep 1; Shot 'settings' 1016 740
 Stop-Process -Name demo
 "--- desktop end"
-foreach ($k in 'save', 'bot', 'games', 'settings') { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
+foreach ($k in 'save', 'bot', 'games', 'fps', 'power', 'settings') { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
