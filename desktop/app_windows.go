@@ -542,7 +542,11 @@ func (a *app) drawGames(c *canvas, x, y, w, h float64) float64 {
 	}
 	a.sess = min(a.sess, len(g.Sessions)-1)
 	s := g.Sessions[a.sess]
-	when := s.Start.Local().Format("Mon 2 Jan 2006, 15:04") + " to " + s.End.Local().Format("15:04") + "  (" + duration(s.End.Sub(s.Start)) + ")"
+	day := "Mon 2 Jan, 15:04"
+	if s.Start.Local().Year() != time.Now().Year() {
+		day = "2 Jan 2006, 15:04"
+	}
+	when := s.Start.Local().Format(day) + " to " + s.End.Local().Format("15:04") + "  (" + duration(s.End.Sub(s.Start)) + ")"
 	a.arrow(c, "‹", x, y, a.sess < len(g.Sessions)-1, func() { a.step(1) })
 	a.arrow(c, "›", x+34, y, a.sess > 0, func() { a.step(-1) })
 	c.text(when, x+76, y, w-330, 28, 14, false, cInk, left)
@@ -632,7 +636,7 @@ func sessionCharts(d *link.Session, rs []link.Reading, view int) (load, temp cha
 		load = other("Power", " W", "No power readings in this session.",
 			series{"GPU", cGPU, some(func(r link.Reading) float64 { return r.GPUWatts })},
 			series{"CPU", cCPU, some(func(r link.Reading) float64 { return r.CPUWatts })})
-		temp = other("GPU voltage", " mV", "No voltage readings in this session.",
+		temp = other("GPU voltage (mV)", " mV", "No voltage readings in this session.",
 			series{"GPU", cGPU, some(func(r link.Reading) float64 { return r.MilliVolts })})
 	}
 	load.series, temp.series = known2(load.series), known2(temp.series)
@@ -783,7 +787,11 @@ func (a *app) plot(c *canvas, ch *chart, x, y, w, h float64) {
 			col = cAxis
 		}
 		c.line(px, Y(v), px+pw, Y(v), 1, col, false)
-		c.text(fmt.Sprintf("%.0f%s", v, ch.unit), x+6, Y(v)-9, 40, 18, 11, false, cInk2, right)
+		unit := ch.unit
+		if unit == " mV" {
+			unit = "" // it stands in the title
+		}
+		c.text(fmt.Sprintf("%.0f%s", v, unit), x+6, Y(v)-9, 40, 18, 11, false, cInk2, right)
 	}
 	end := 0.0
 	for _, t := range ch.ticks {

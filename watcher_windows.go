@@ -109,11 +109,12 @@ func (w *Watcher) alertsPath() string { return filepath.Join(filepath.Dir(w.stat
 func (w *Watcher) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
-	os.Remove(filepath.Join(filepath.Dir(w.statePath), "update.exe")) // left by /update
+	// Left by /update, whose installer may still be finishing.
+	time.AfterFunc(2*time.Minute, func() { os.Remove(filepath.Join(filepath.Dir(w.statePath), "update.exe")) })
 	if was := w.state.Version; was != link.Version {
 		w.updateState(func(s *State) { s.Version = link.Version })
 		if was != "" {
-			w.notify(aPower, "✅ PCWatch is now version "+link.Version)
+			w.out.Add(w.stamp("✅ PCWatch is now version "+link.Version, time.Now())) // not an alert, so no switch
 		}
 	}
 	// Only a recent boot counts as "PC on", not a restart of the service.
