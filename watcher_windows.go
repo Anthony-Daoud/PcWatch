@@ -31,6 +31,8 @@ type Watcher struct {
 	planned      time.Time // when a shutdown requested over Telegram is due
 	plannedKind  string
 	tracker      gameTracker
+	liveFPS      map[string]float64
+	liveAt       time.Time
 	alerts       []link.Alert
 	reloadMu     sync.Mutex
 	pollKick     context.CancelFunc
@@ -301,6 +303,7 @@ func listProcs(cache map[uint32]cachedProc) ([]proc, error) {
 		c, hit := cache[pid]
 		if !hit || c.name != name {
 			p, _ := processInfo(pid)
+			p.pid = pid
 			c = cachedProc{name, p}
 			cache[pid] = c
 		}
@@ -354,6 +357,8 @@ func (w *Watcher) watchGames(ctx context.Context) {
 	last := time.Now()
 	var perf sampler
 	defer perf.stop()
+	var fps fpsTrace
+	defer fps.stop()
 	rec := recorder{dir: w.sessionDir()}
 	pruneSessions(rec.dir, last)
 	var temps []link.Temp
@@ -381,20 +386,41 @@ func (w *Watcher) watchGames(ctx context.Context) {
 		}
 		titles := w.tracker.titles()
 		w.mu.Unlock()
+		if playing := len(titles) > 0; playing && cfg.MeasureFPS {
+			if err := fps.start(); err != nil {
+				logf("measuring FPS: %v", err)
+			}
+		} else {
+			fps.stop()
+		}
 		if s, ok := perf.tick(len(titles) > 0, now.Round(0)); ok {
-			w.mu.Lock()
-			w.state.Perf.add(titles, s, now)
-			w.mu.Unlock()
+			pids := map[string][]uint32{}
+			for _, p := range procs {
+				if _, t, ok := match(p.exe); ok {
+					pids[t] = append(pids[t], p.pid)
+				}
+			}
 			if time.Since(tempsAt) > 25*time.Second {
 				temps, tempsAt = driveTemps(), time.Now()
 				_, driver = nvidiaCard()
 			}
-			w.mu.Lock()
-			w.state.Drivers.add(driver, titles, s, now)
-			w.mu.Unlock()
-			if err := rec.add(titles, s, temps, driver, now); err != nil {
-				logf("saving readings: %v", err)
+			live := map[string]float64{}
+			for i, t := range titles {
+				g := s
+				g.fps, g.low = fps.meter.take(pids[t])
+				live[t] = g.fps
+				w.mu.Lock()
+				w.state.Perf.add([]string{t}, g, now)
+				w.state.Drivers.add(driver, t, g, i == 0, now)
+				w.mu.Unlock()
+				if err := rec.add([]string{t}, g, temps, driver, now); err != nil {
+					logf("saving readings: %v", err)
+				}
 			}
+			fps.meter.reset()
+			w.mu.Lock()
+			w.liveFPS, w.liveAt = live, now
+			w.mu.Unlock()
 		}
 		last = now
 		for _, m := range msgs {

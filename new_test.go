@@ -30,21 +30,21 @@ func TestUpdateOnlyAcceptsOurSignature(t *testing.T) {
 		b, _ := json.Marshal(s)
 		return b
 	}
-	good := sign(priv, "2.3.0", exe)
-	if err := checkUpdate(key, "2.3.0", "2.2.0", exe, good); err != nil {
+	good := sign(priv, "1.3.0", exe)
+	if err := checkUpdate(key, "1.3.0", "1.2.0", exe, good); err != nil {
 		t.Fatal(err)
 	}
-	relabeled := []byte(strings.Replace(string(sign(priv, "2.1.0", exe)), "2.1.0", "2.3.0", 1))
+	relabeled := []byte(strings.Replace(string(sign(priv, "1.1.0", exe)), "1.1.0", "1.3.0", 1))
 	for name, err := range map[string]error{
-		"changed file":         checkUpdate(key, "2.3.0", "2.2.0", []byte("MZ evil"), good),
-		"another key":          checkUpdate(key, "2.3.0", "2.2.0", exe, sign(other, "2.3.0", exe)),
-		"old version":          checkUpdate(key, "2.1.0", "2.2.0", exe, sign(priv, "2.1.0", exe)),
-		"old one, new tag":     checkUpdate(key, "2.3.0", "2.2.0", exe, sign(priv, "2.1.0", exe)),
-		"relabeled signature":  checkUpdate(key, "2.3.0", "2.2.0", exe, relabeled),
-		"same version":         checkUpdate(key, "2.2.0", "2.2.0", exe, sign(priv, "2.2.0", exe)),
-		"no key in this build": checkUpdate("", "2.3.0", "2.2.0", exe, good),
-		"no signature":         checkUpdate(key, "2.3.0", "2.2.0", exe, nil),
-		"empty signature":      checkUpdate(key, "2.3.0", "2.2.0", exe, []byte("{}")),
+		"changed file":         checkUpdate(key, "1.3.0", "1.2.0", []byte("MZ evil"), good),
+		"another key":          checkUpdate(key, "1.3.0", "1.2.0", exe, sign(other, "1.3.0", exe)),
+		"old version":          checkUpdate(key, "1.1.0", "1.2.0", exe, sign(priv, "1.1.0", exe)),
+		"old one, new tag":     checkUpdate(key, "1.3.0", "1.2.0", exe, sign(priv, "1.1.0", exe)),
+		"relabeled signature":  checkUpdate(key, "1.3.0", "1.2.0", exe, relabeled),
+		"same version":         checkUpdate(key, "1.2.0", "1.2.0", exe, sign(priv, "1.2.0", exe)),
+		"no key in this build": checkUpdate("", "1.3.0", "1.2.0", exe, good),
+		"no signature":         checkUpdate(key, "1.3.0", "1.2.0", exe, nil),
+		"empty signature":      checkUpdate(key, "1.3.0", "1.2.0", exe, []byte("{}")),
 	} {
 		if err == nil {
 			t.Error("accepted:", name)
@@ -60,9 +60,9 @@ func TestNewestRelease(t *testing.T) {
 		{"tag_name":"v9.0.0","prerelease":true,"assets":[` + asset("v9.0.0", "a.exe") + `,` + asset("v9.0.0", "a.exe.sig") + `]},
 		{"tag_name":"v8.0.0","assets":[` + asset("v8.0.0", "a.exe") + `]},
 		{"tag_name":"v7.0.0","assets":[{"name":"a.exe","browser_download_url":"https://evil.example/a.exe"},{"name":"a.exe.sig","browser_download_url":"https://evil.example/s"}]},
-		{"tag_name":"v2.9.0","assets":[` + asset("v2.9.0", "a.exe") + `,` + asset("v2.9.0", "a.exe.sig") + `]},
-		{"tag_name":"v2.10.0","assets":[` + asset("v2.10.0", "a.exe") + `,` + asset("v2.10.0", "a.exe.sig") + `]}]`))
-	if err != nil || r.Version != "2.10.0" || !strings.HasSuffix(r.Sig, ".sig") {
+		{"tag_name":"v1.9.0","assets":[` + asset("v1.9.0", "a.exe") + `,` + asset("v1.9.0", "a.exe.sig") + `]},
+		{"tag_name":"v1.10.0","assets":[` + asset("v1.10.0", "a.exe") + `,` + asset("v1.10.0", "a.exe.sig") + `]}]`))
+	if err != nil || r.Version != "1.10.0" || !strings.HasSuffix(r.Sig, ".sig") {
 		t.Error(r, err)
 	}
 	if r, err := newestRelease([]byte(`[]`)); err != nil || r.Version != "" {
@@ -108,7 +108,7 @@ func TestDriverCompare(t *testing.T) {
 	t0 := time.Now()
 	play := func(v string, n int, gpu, temp float64, at time.Time) {
 		for i := 0; i < n; i++ {
-			b.add(v, []string{"Hades"}, sample{hasGPU: true, gpu: gpu, temp: temp}, at)
+			b.add(v, "Hades", sample{hasGPU: true, gpu: gpu, temp: temp, fps: gpu + 10, low: gpu - 20}, true, at)
 		}
 	}
 	play("561.09", 360, 85, 68, t0.Add(-time.Hour))
@@ -121,16 +121,16 @@ func TestDriverCompare(t *testing.T) {
 	}
 	play("566.36", 180, 87, 66, t0)
 	got := b.compare("566.36")
-	if !strings.Contains(got, "Driver errors: 0 in 30 min of play (was 3 in 1 h 00 min)") || !strings.Contains(got, "Hades: GPU 87%, 66°C (was 85%, 68°C)") {
+	if !strings.Contains(got, "Driver errors: 0 in 30 min of play (was 3 in 1 h 00 min)") || !strings.Contains(got, "Hades: 97 FPS, 1% low 67 (was 95, 65), GPU 87%, 66°C (was 85%, 68°C)") {
 		t.Error(got)
 	}
 	for i := 0; i < 9; i++ {
-		b.add("60"+string(rune('0'+i))+".00", []string{"x"}, sample{hasGPU: true}, t0.Add(time.Duration(i+1)*time.Hour))
+		b.add("60"+string(rune('0'+i))+".00", "x", sample{hasGPU: true}, true, t0.Add(time.Duration(i+1)*time.Hour))
 	}
 	if len(b) != keepDrivers || b["608.00"] == nil {
 		t.Error(b.order())
 	}
-	b.add("", []string{"x"}, sample{hasGPU: true}, t0)
+	b.add("", "x", sample{hasGPU: true}, true, t0)
 	if b[""] != nil {
 		t.Error("unknown driver stored")
 	}
@@ -163,12 +163,12 @@ func TestNetTest(t *testing.T) {
 func TestUpdateCommand(t *testing.T) {
 	r := newRig(t)
 	started := make(chan bool, 1)
-	version, fail := "2.3.0", error(nil)
+	version, fail := "1.3.0", error(nil)
 	r.b.act.FindUpdate = func(context.Context) (string, func(context.Context) error, error) {
 		return version, func(context.Context) error { started <- true; return fail }, nil
 	}
 	r.want(r.say("/update"), "Send your password")
-	r.want(r.say(goodPW), "Install version 2.3.0?")
+	r.want(r.say(goodPW), "Install version 1.3.0?")
 	if len(started) != 0 {
 		t.Fatal("installed without asking")
 	}
@@ -201,5 +201,26 @@ func TestNewBotStartsFresh(t *testing.T) {
 	s.forBot("222:CCC")
 	if s.Offset != 0 || len(s.Pending) != 0 {
 		t.Errorf("%+v", s)
+	}
+}
+
+// Found on a real PC: the answer was lost, because its context ended before it was ready.
+func TestSlowCommandsAnswerLater(t *testing.T) {
+	r := newRig(t)
+	done := make(chan error, 1)
+	r.b.act.Driver = func(ctx context.Context) string {
+		time.Sleep(200 * time.Millisecond)
+		done <- ctx.Err()
+		return "DRIVER"
+	}
+	r.say("/driver")
+	r.f.updates = []string{msg(50, 7, 7, 0, goodPW)}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := r.b.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancel() // what the service does after every look
+	if err := <-done; err != nil {
+		t.Fatal("cancelled before it was done:", err)
 	}
 }

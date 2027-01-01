@@ -174,7 +174,7 @@ func (w *Watcher) findUpdate(ctx context.Context) (version string, start func(co
 	if err != nil {
 		return "", nil, err
 	}
-	if link.CompareVersions(r.Version, link.Version) <= 0 {
+	if r.Version == "" || !link.Newer(r.Version, link.Version) {
 		return "", nil, nil
 	}
 	return r.Version, func(ctx context.Context) error {

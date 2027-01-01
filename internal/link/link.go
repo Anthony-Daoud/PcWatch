@@ -16,7 +16,7 @@ import (
 )
 
 // Version must be raised with every release, so the window can offer to update the service.
-var Version = "2.2.0"
+var Version = "1.0.0"
 
 const PipeName = `\\.\pipe\PCWatch`
 
@@ -27,22 +27,26 @@ type Request struct {
 }
 
 type Now struct {
-	Version   string   `json:"version"`
-	PC        string   `json:"pc"`
-	UpSecs    int64    `json:"up_secs"`
-	CPU       float64  `json:"cpu"`
-	RAMUsed   float64  `json:"ram_used"` // GB
-	RAMTotal  float64  `json:"ram_total"`
-	HasGPU    bool     `json:"has_gpu"`
-	GPU       float64  `json:"gpu"`
-	GPUTemp   float64  `json:"gpu_temp"`
-	VRAMUsed  float64  `json:"vram_used"`
-	VRAMTotal float64  `json:"vram_total"`
-	Down      float64  `json:"down"` // bytes per second
-	Up        float64  `json:"up"`
-	Temps     []Temp   `json:"temps"`
-	Playing   []string `json:"playing"`
-	Muted     string   `json:"muted"`
+	Version    string   `json:"version"`
+	PC         string   `json:"pc"`
+	UpSecs     int64    `json:"up_secs"`
+	CPU        float64  `json:"cpu"`
+	RAMUsed    float64  `json:"ram_used"` // GB
+	RAMTotal   float64  `json:"ram_total"`
+	HasGPU     bool     `json:"has_gpu"`
+	GPU        float64  `json:"gpu"`
+	GPUTemp    float64  `json:"gpu_temp"`
+	VRAMUsed   float64  `json:"vram_used"`
+	VRAMTotal  float64  `json:"vram_total"`
+	GPUWatts   float64  `json:"gpu_watts"` // these are 0 when unknown
+	CPUWatts   float64  `json:"cpu_watts"`
+	MilliVolts float64  `json:"millivolts"`
+	FPS        float64  `json:"fps"`
+	Down       float64  `json:"down"` // bytes per second
+	Up         float64  `json:"up"`
+	Temps      []Temp   `json:"temps"`
+	Playing    []string `json:"playing"`
+	Muted      string   `json:"muted"`
 }
 
 type Temp struct {
@@ -102,6 +106,7 @@ type Settings struct {
 	PCErrors      bool     `json:"notify_pc_errors"`
 	AppCrashes    bool     `json:"notify_app_crashes"`
 	Commands      bool     `json:"commands"`
+	MeasureFPS    bool     `json:"measure_fps"`
 	Logins        bool     `json:"notify_logins"`
 	Weekly        bool     `json:"weekly_summary"`
 	Downloads     bool     `json:"notify_downloads"`
@@ -133,8 +138,10 @@ func (s Settings) Check() error {
 // ---- saved sessions ----
 
 const (
-	magic      = "PCW1"
-	recordSize = 16
+	oldMagic   = "PCW1" // test versions, without FPS and power
+	oldSize    = 16
+	magic      = "PCW2"
+	recordSize = 28
 	MaxTemps   = 4
 	Unknown    = 255
 )
@@ -142,10 +149,13 @@ const (
 // Reading is one moment in a game. Percentages and temperatures are whole numbers;
 // Unknown means the part didn't report.
 type Reading struct {
-	T                 time.Time
-	CPU, GPU, GPUTemp uint8
-	RAM, VRAM         float64 // GB
-	Temps             [MaxTemps]uint8
+	T                  time.Time
+	CPU, GPU, GPUTemp  uint8
+	RAM, VRAM          float64 // GB
+	Temps              [MaxTemps]uint8
+	FPS, Low           float64 // these are 0 when unknown
+	GPUWatts, CPUWatts float64
+	MilliVolts         float64
 }
 
 type Header struct {
@@ -175,6 +185,9 @@ type Info struct {
 	CPU      float64   `json:"cpu"`
 	GPUTemp  float64   `json:"gpu_temp"`
 	PeakTemp float64   `json:"peak_temp"`
+	FPS      float64   `json:"fps"`
+	Low      float64   `json:"low"`
+	GPUWatts float64   `json:"gpu_watts"`
 }
 
 func clampByte(v float64) uint8 { return uint8(min(max(v+0.5, 0), 254)) }
@@ -190,6 +203,9 @@ func (r Reading) encode() []byte {
 	binary.LittleEndian.PutUint16(b[8:], uint16(min(max(r.RAM*100+0.5, 0), 65535))) // steps of 10 MB
 	binary.LittleEndian.PutUint16(b[10:], uint16(min(max(r.VRAM*100+0.5, 0), 65535)))
 	copy(b[12:], r.Temps[:])
+	for i, v := range []float64{r.FPS * 10, r.Low * 10, r.GPUWatts * 10, r.CPUWatts * 10, r.MilliVolts} {
+		binary.LittleEndian.PutUint16(b[16+2*i:], uint16(min(max(v+0.5, 0), 65535)))
+	}
 	return b
 }
 
@@ -200,6 +216,8 @@ func Decode(raw []byte) []Reading {
 			RAM:  float64(binary.LittleEndian.Uint16(raw[8:])) / 100,
 			VRAM: float64(binary.LittleEndian.Uint16(raw[10:])) / 100}
 		copy(r.Temps[:], raw[12:16])
+		n := func(i int) float64 { return float64(binary.LittleEndian.Uint16(raw[16+2*i:])) }
+		r.FPS, r.Low, r.GPUWatts, r.CPUWatts, r.MilliVolts = n(0)/10, n(1)/10, n(2)/10, n(3)/10, n(4)
 		if n := len(out); n > 0 && !r.T.After(out[n-1].T) {
 			continue // the clock moved back
 		}
@@ -241,7 +259,7 @@ func Load(dir, id string) (Session, error) {
 	if err != nil {
 		return s, errors.New("unknown session")
 	}
-	if len(b) < 6 || string(b[:4]) != magic {
+	if len(b) < 6 || (string(b[:4]) != magic && string(b[:4]) != oldMagic) {
 		return s, errors.New("damaged session")
 	}
 	n := 6 + int(binary.LittleEndian.Uint16(b[4:]))
@@ -249,6 +267,13 @@ func Load(dir, id string) (Session, error) {
 		return s, errors.New("damaged session")
 	}
 	s.Raw = b[n:]
+	if string(b[:4]) == oldMagic { // bring old charts into the new form
+		var raw []byte
+		for o := s.Raw; len(o) >= oldSize; o = o[oldSize:] {
+			raw = append(append(raw, o[:oldSize]...), make([]byte, recordSize-oldSize)...)
+		}
+		s.Raw = raw
+	}
 	s.Info = Info{ID: id, Game: s.Game, Driver: s.Driver, GPU: -1, CPU: -1, GPUTemp: -1, PeakTemp: -1}
 	rs := Decode(s.Raw)
 	if s.Info.N = len(rs); len(rs) == 0 {
@@ -271,6 +296,21 @@ func Load(dir, id string) (Session, error) {
 	s.Info.GPU, _ = avg(func(r Reading) uint8 { return r.GPU })
 	s.Info.CPU, _ = avg(func(r Reading) uint8 { return r.CPU })
 	s.Info.GPUTemp, s.Info.PeakTemp = avg(func(r Reading) uint8 { return r.GPUTemp })
+	plain := func(get func(Reading) float64) float64 {
+		sum, k := 0.0, 0
+		for _, r := range rs {
+			if v := get(r); v > 0 {
+				sum, k = sum+v, k+1
+			}
+		}
+		if k == 0 {
+			return -1
+		}
+		return sum / float64(k)
+	}
+	s.Info.FPS = plain(func(r Reading) float64 { return r.FPS })
+	s.Info.Low = plain(func(r Reading) float64 { return r.Low })
+	s.Info.GPUWatts = plain(func(r Reading) float64 { return r.GPUWatts })
 	return s, nil
 }
 

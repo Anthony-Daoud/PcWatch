@@ -32,7 +32,7 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/health` | Condition of each SSD: life left, errors, temperature, data written |
 | `/games`, `/playtime 30` | Games open now; hours per game over some days (default 7, up to 60) |
 | `/mute 2h`, `/unmute` | Pause alerts (default 1 hour). Hidden alerts are counted, not sent later |
-| `/perf hades` | Average and peak GPU, VRAM, CPU and RAM use in a game, and the likely limit. Without a name: the last game played |
+| `/perf hades` | FPS, 1% low, power, and average and peak GPU, VRAM, CPU and RAM use in a game, and the likely limit. Without a name: the last game played |
 | `/driver` | NVIDIA driver: installed, latest, and how your games ran before and after the last update |
 | `/net` | Ping, download and upload speed. Uses up to 56 MB |
 | `/update` | Install a new signed version |
@@ -73,8 +73,8 @@ To uninstall, run `C:\Program Files\PCWatch\pcwatch.exe` and choose **5**.
 
 ## The window
 
-- **Now:** live load, temperatures and network
-- **Games:** play time, and charts of load and temperature for every session, with the date and time and a mark
+- **Now:** live load, temperatures, power, FPS and network
+- **Games:** play time, and charts of load, temperature, FPS, power and GPU voltage for every session, with the date and time and a mark
   where something crashed. **All sessions** shows whether temperatures creep up.
 - **Drives:** free space and health
 - **Alerts:** the last 300
@@ -83,7 +83,7 @@ To uninstall, run `C:\Program Files\PCWatch\pcwatch.exe` and choose **5**.
 It only uses memory while it is open. It talks to the service over a private Windows pipe that can only read.
 The bot token is never shown.
 
-While a game is open, the service saves one line of numbers every 10 seconds, about 6 KB per hour, in
+While a game is open, the service saves one line of numbers every 10 seconds, about 10 KB per hour, in
 `C:\ProgramData\PCWatch\sessions`. They stay on the PC and are deleted after a year.
 
 ## How games are detected
@@ -106,7 +106,13 @@ the app still lists it. In `config.json` they are the `notify_...` settings and 
 ### Game stats
 
 While a game is open, PCWatch takes one reading every 10 seconds. `/perf` shows the averages and peaks. The numbers
-cover the whole PC, not just the game. There is no FPS: that needs tracing every frame, which costs performance.
+cover the whole PC, except FPS, which belongs to the game.
+
+- **FPS** comes from Windows' own frame events, as in Intel's PresentMon. Nothing is loaded into the game.
+  The 1% low shows stutter that an average hides. It can be switched off in Settings.
+- **GPU power** comes from NVIDIA's driver. **GPU voltage** does too, but through a call NVIDIA doesn't document.
+- **CPU power** is only there if Windows gets it from your processor. CPU and motherboard voltages need an extra
+  hardware driver, so they aren't included.
 
 ## Limits
 

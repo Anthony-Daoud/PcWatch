@@ -18,6 +18,19 @@ import (
 	"time"
 )
 
+// early are the test versions from before 1.0. They count as older than it, so their numbers
+// can't be used again: after 1.x comes 3.0.
+var early = map[string]bool{"2.0.0": true, "2.1.0": true, "2.2.0": true}
+
+// Newer says whether PCWatch version a is newer than b.
+func Newer(a, b string) bool {
+	a, b = strings.TrimPrefix(a, "v"), strings.TrimPrefix(b, "v")
+	if early[a] != early[b] {
+		return early[b]
+	}
+	return CompareVersions(a, b) > 0
+}
+
 // CompareVersions returns -1, 0 or 1. A leading v is ignored; anything odd counts as 0.
 func CompareVersions(a, b string) int {
 	x, y := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")

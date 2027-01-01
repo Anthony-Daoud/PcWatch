@@ -56,6 +56,7 @@ type chart struct {
 	marks    []mark
 	dots     bool
 	pointTag func(i int) string
+	empty    string // shown instead of a chart without data
 	// Charts that share a time axis follow the mouse together: these span all of them.
 	top, bottom float64
 }
@@ -77,6 +78,16 @@ func (c *chart) scale() {
 	if lo > hi {
 		lo, hi = 20, 80
 	}
+	if c.unit == "" || c.unit == " W" { // amounts start at zero
+		c.lo = 0
+		st := niceStep(hi * 1.05)
+		c.hi = math.Ceil(hi*1.05/st) * st
+		return
+	}
+	if c.unit == " mV" {
+		c.lo, c.hi = math.Floor((lo-10)/50)*50, math.Ceil((hi+10)/50)*50
+		return
+	}
 	c.lo = math.Floor((lo-3)/10) * 10
 	c.hi = math.Ceil((hi+3)/10) * 10
 	if c.hi-c.lo < 20 {
@@ -85,13 +96,20 @@ func (c *chart) scale() {
 }
 
 func (c *chart) step() float64 {
-	switch d := c.hi - c.lo; {
-	case d <= 50:
-		return 10
-	case d <= 100:
-		return 25 - 5*b2f(c.unit != "%")
+	if c.unit == "%" {
+		return 25
 	}
-	return 50
+	return niceStep(c.hi - c.lo)
+}
+
+// niceStep gives three to six round steps for a range.
+func niceStep(d float64) float64 {
+	for _, s := range []float64{5, 10, 20, 25, 50, 100, 200, 250, 500, 1000} {
+		if d/s <= 5.5 {
+			return s
+		}
+	}
+	return math.Ceil(d / 5)
 }
 
 func b2f(b bool) float64 {

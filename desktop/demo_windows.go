@@ -31,7 +31,8 @@ func init() {
 			}
 			warm := 1 - math.Exp(-float64(i)/90)
 			link.Append(p, link.Reading{T: t, CPU: link.Percent(wave(i, 42, 9, 17)), GPU: link.Percent(wave(i, 86, 8, 40)), GPUTemp: link.Celsius(38 + 30*warm + rng.Float64()*2 - float64(s)/3),
-				RAM: 9 + 2*warm + rng.Float64()/5, VRAM: 5.2 + 1.9*float64(i)/1000, Temps: [4]uint8{link.Celsius(30 + 5*warm), link.Celsius(36 + 14*warm), 255, 255}})
+				RAM: 9 + 2*warm + rng.Float64()/5, VRAM: 5.2 + 1.9*float64(i)/1000, Temps: [4]uint8{link.Celsius(30 + 5*warm), link.Celsius(36 + 14*warm), 255, 255},
+				FPS: wave(i, 74, 8, 40), Low: wave(i, 52, 6, 31), GPUWatts: wave(i, 142, 12, 40), CPUWatts: wave(i, 51, 9, 17), MilliVolts: wave(i, 1030, 20, 40)})
 		}
 	}
 	n := 0
@@ -40,7 +41,7 @@ func init() {
 		switch r.Get {
 		case "now":
 			n++
-			v = link.Now{Version: link.Version, PC: "DESKTOP-DEMO", UpSecs: 15000, CPU: wave(n, 40, 10, 5), RAMUsed: 11.2, RAMTotal: 15.8, HasGPU: true, GPU: wave(n, 85, 8, 9), GPUTemp: 67,
+			v = link.Now{Version: link.Version, PC: "DESKTOP-DEMO", UpSecs: 15000, CPU: wave(n, 40, 10, 5), RAMUsed: 11.2, RAMTotal: 15.8, HasGPU: true, GPU: wave(n, 85, 8, 9), GPUTemp: 67, GPUWatts: 143, CPUWatts: 52, MilliVolts: 1035, FPS: 74,
 				VRAMUsed: 6.1, VRAMTotal: 8, Down: 3.4e6, Up: 91000, Temps: []link.Temp{{Name: "KINGSTON SA400S37960G", C: 33}, {Name: "KINGSTON SNV2S500G", C: 47}}, Playing: []string{"No Man's Sky"}}
 		case "games":
 			v = []link.Game{{Title: "No Man's Sky", Hours30: 38.2, Limit: "GPU (busy almost all the time)", Sessions: link.List(dir)}, {Title: "Hades", Hours30: 4.5, Sessions: []link.Info{}}, {Title: "Elden Ring", Hours30: 1.2, Sessions: []link.Info{}}}
@@ -57,7 +58,7 @@ func init() {
 		case "alerts":
 			v = []link.Alert{{At: now.Add(-30 * time.Hour), Text: "PC is on"}, {At: now.Add(-2 * time.Hour), Text: "Opened: No Man's Sky"}, {At: now.Add(-85 * time.Minute), Text: "Graphics driver crashed and recovered (nvlddmkm).", Trouble: true}, {At: now, Text: "Download finished: big-game.zip (12.4 GB)"}}
 		case "settings":
-			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, Power: true, GameAlerts: true, WrongPassword: true, DriverNews: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
+			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, MeasureFPS: true, Power: true, GameAlerts: true, WrongPassword: true, DriverNews: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
 		}
 		b, _ := json.Marshal(v)
 		return json.Unmarshal(b, out)

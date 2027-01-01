@@ -114,6 +114,7 @@ func matchGame(exe string, c Config, gameBar map[string]bool) (key, title string
 type proc struct {
 	exe     string
 	started time.Time
+	pid     uint32
 }
 
 type session struct {

@@ -138,6 +138,9 @@ func (w *Watcher) look(r link.Request, live *liveReader) (any, error) {
 		n.PC = w.config().PCName
 		w.mu.Lock()
 		n.Playing = append([]string{}, w.tracker.titles()...)
+		if len(n.Playing) > 0 && time.Since(w.liveAt) < 20*time.Second {
+			n.FPS = w.liveFPS[n.Playing[0]]
+		}
 		if t := w.state.MutedUntil; time.Now().Before(t) {
 			n.Muted = t.Local().Format("02 Jan 15:04")
 		}
@@ -240,6 +243,10 @@ func (l *liveReader) read() (n link.Now) {
 	var s sample
 	l.s.readGPU(&s)
 	n.HasGPU, n.GPU, n.GPUTemp, n.VRAMUsed, n.VRAMTotal = s.hasGPU, s.gpu, s.temp, s.vramUsed, s.vramTotal
+	n.GPUWatts, n.CPUWatts = s.gpuWatts, l.s.cpuPower.watts()
+	if s.hasGPU {
+		n.MilliVolts = l.s.volts.milliVolts()
+	}
 	if time.Since(l.tempsAt) > 15*time.Second {
 		l.temps, l.tempsAt = driveTemps(), time.Now()
 	}
