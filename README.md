@@ -1,6 +1,12 @@
 # PcWatch
 Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off, low storage, system errors, NVIDIA driver crashes, and games opened or closed.
 
+![Charts for one game session](docs/games.png)
+
+![Settings, with a switch for every alert](docs/settings.png)
+
+*Pictures with sample data.*
+
 ## Alerts
 
 - PC on, shutdown, restart, sleep, wake
@@ -12,6 +18,7 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 - GPU at 85°C or SSD at 70°C, and again when it has cooled down
 - A drive that is failing, wearing out (20, 10 and 5% left) or recording new errors, checked every 6 hours
 - PC signed in or unlocked, and wrong Windows passwords
+- A new NVIDIA driver, and when yours changed
 - Downloads of 100 MB or more that finished
 - A weekly summary on Sunday at 20:00, or at the next start
 
@@ -26,6 +33,9 @@ Lightweight Windows service in Go that sends PC alerts to Telegram: power on/off
 | `/games`, `/playtime 30` | Games open now; hours per game over some days (default 7, up to 60) |
 | `/mute 2h`, `/unmute` | Pause alerts (default 1 hour). Hidden alerts are counted, not sent later |
 | `/perf hades` | Average and peak GPU, VRAM, CPU and RAM use in a game, and the likely limit. Without a name: the last game played |
+| `/driver` | NVIDIA driver: installed, latest, and how your games ran before and after the last update |
+| `/net` | Ping, download and upload speed. Uses up to 56 MB |
+| `/update` | Install a new signed version |
 | `/week` | The weekly summary, any time |
 | `/kill chrome` | Close a frozen program or game. Asks for confirmation. Refuses anything that belongs to Windows |
 | `/screenshot` | One picture per monitor. Doesn't work while the PC is locked |
@@ -51,11 +61,13 @@ There is no CPU temperature: Windows doesn't provide a reliable one without inst
 
 ## Install
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
-2. Run `PCWatch Desktop.exe`, click **Install or update** and accept the administrator prompt.
-3. The first time, a setup window asks for the token, your games folder and a password for the commands.
+1. Download `PCWatch.Desktop.exe` from the [releases](https://github.com/Anthony-Daoud/PcWatch/releases) and run it. 64-bit Windows only.
+   It isn't signed by a paid certificate, so SmartScreen may warn you.
+2. Follow the steps: paste your bot's token, confirm your Telegram account, choose a password and your games folders.
+3. Click **Install** and accept the administrator prompt. Your bot sends you a first message.
 
 To update, run a newer `PCWatch Desktop.exe` and click **Update**. Your settings and charts stay.
+To use another bot, for example after a token leaked: **Settings**, then **Change Telegram bot**.
 
 To uninstall, run `C:\Program Files\PCWatch\pcwatch.exe` and choose **5**.
 
@@ -106,6 +118,16 @@ cover the whole PC, not just the game. There is no FPS: that needs tracing every
 - A PC that loses power can't send anything. It is reported at the next start.
 - A message that can't be sent is kept and sent later, with its original time.
 - Repeats of the same error are limited to one alert every 10 minutes.
+
+## Privacy
+
+PCWatch talks to Telegram, and nothing else on its own except NVIDIA's driver page, twice a day, if you have an
+NVIDIA card. `/net` uses Cloudflare's public speed test, and `/update` uses GitHub.
+
+## Signed updates
+
+`/update` installs a release only if its `.sig` file was made with the key that belongs to the public key inside
+PCWatch. `go run ./sign` makes that key and signs files. The key never leaves the PC it was made on.
 
 ## Build
 

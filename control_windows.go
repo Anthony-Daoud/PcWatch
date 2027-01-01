@@ -21,7 +21,8 @@ func (w *Watcher) watchCommands(ctx context.Context) {
 	w.mu.Unlock()
 	bot := newBot(w.tg, Actions{Status: w.statusText, Load: loadText, Top: topPrograms, Games: w.gamesText,
 		Playtime: w.playtimeText, Mute: w.mute, Lock: lockPC, Screenshot: screenshot,
-		Perf: w.perfText, Health: healthText, Summary: w.summary, FindKill: w.findKill, Kill: w.kill, Power: w.power, Cancel: w.cancelPower},
+		Perf: w.perfText, Health: healthText,
+		Driver: w.driverText, Net: netTest, FindUpdate: w.findUpdate, Summary: w.summary, FindKill: w.findKill, Kill: w.kill, Power: w.power, Cancel: w.cancelPower},
 		func() string { return w.config().Password }, offset, func(n int) { w.updateState(func(s *State) { s.Offset = n }) })
 	failing := false
 	backoff := 5 * time.Second

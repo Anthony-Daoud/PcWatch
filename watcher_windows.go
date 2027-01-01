@@ -48,6 +48,7 @@ func newWatcher(cfgPath, statePath string) (*Watcher, error) {
 		w.cfgMTime = fi.ModTime()
 	}
 	w.prevAlive = w.state.LastAlive
+	w.state.forBot(cfg.BotToken)
 	if b, err := os.ReadFile(w.alertsPath()); err == nil {
 		_ = json.Unmarshal(b, &w.alerts)
 	}
@@ -106,6 +107,13 @@ func (w *Watcher) alertsPath() string { return filepath.Join(filepath.Dir(w.stat
 func (w *Watcher) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
+	os.Remove(filepath.Join(filepath.Dir(w.statePath), "update.exe")) // left by /update
+	if was := w.state.Version; was != link.Version {
+		w.updateState(func(s *State) { s.Version = link.Version })
+		if was != "" {
+			w.notify(aPower, "✅ PCWatch is now version "+link.Version)
+		}
+	}
 	// Only a recent boot counts as "PC on", not a restart of the service.
 	if up := windows.DurationSinceBoot(); up < 10*time.Minute {
 		boot := time.Now().Add(-up)
@@ -115,7 +123,7 @@ func (w *Watcher) Start() {
 		}
 	}
 	for _, f := range []func(context.Context){w.out.Run, w.watchGames, w.watchDisks, w.watchEvents, w.heartbeat, w.watchCommands,
-		w.watchHeat, w.watchDownloads, w.watchHealth, w.servePipe} {
+		w.watchHeat, w.watchDownloads, w.watchHealth, w.servePipe, w.watchDriver} {
 		w.wg.Add(1)
 		go func() { defer w.wg.Done(); f(ctx) }()
 	}
@@ -350,6 +358,7 @@ func (w *Watcher) watchGames(ctx context.Context) {
 	pruneSessions(rec.dir, last)
 	var temps []link.Temp
 	var tempsAt time.Time
+	driver := ""
 	var bar map[string]bool
 	var barAt time.Time
 	every(ctx, 5*time.Second, func() {
@@ -378,8 +387,12 @@ func (w *Watcher) watchGames(ctx context.Context) {
 			w.mu.Unlock()
 			if time.Since(tempsAt) > 25*time.Second {
 				temps, tempsAt = driveTemps(), time.Now()
+				_, driver = nvidiaCard()
 			}
-			if err := rec.add(titles, s, temps, now); err != nil {
+			w.mu.Lock()
+			w.state.Drivers.add(driver, titles, s, now)
+			w.mu.Unlock()
+			if err := rec.add(titles, s, temps, driver, now); err != nil {
 				logf("saving readings: %v", err)
 			}
 		}
@@ -550,6 +563,9 @@ func (w *Watcher) handleEvent(xml string, lim *limiter) {
 	}
 	w.mu.Lock()
 	w.state.Counts.add(eventKind(key), time.Now())
+	if _, v := nvidiaCard(); key == "gpu" && v != "" {
+		w.state.Drivers.get(v, time.Now()).Errors++
+	}
 	w.mu.Unlock()
 	ok, hidden := lim.allow(key, time.Now())
 	if !ok {

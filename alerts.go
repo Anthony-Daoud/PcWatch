@@ -19,6 +19,7 @@ const (
 	aGPU
 	aErrors
 	aWeekly
+	aDriver
 	alertTypes // how many there are
 )
 
@@ -28,7 +29,7 @@ func (c Config) wanted(t alertType) bool {
 	return [alertTypes]bool{
 		aPower: c.Power, aSleep: c.NotifySleep, aGames: c.GameAlerts, aSignIn: c.Logins, aWrongPassword: c.WrongPassword,
 		aDownloads: c.Downloads, aStorage: c.LowStorage, aHeat: c.Heat, aHealth: c.DriveHealth, aAppCrash: c.AppCrashes,
-		aGPU: c.GPUErrors, aErrors: c.PCErrors, aWeekly: c.Weekly,
+		aGPU: c.GPUErrors, aErrors: c.PCErrors, aWeekly: c.Weekly, aDriver: c.DriverNews,
 	}[t]
 }
 

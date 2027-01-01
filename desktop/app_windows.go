@@ -26,6 +26,7 @@ const side = 170.0
 type hit struct {
 	x, y, w, h float64
 	f          func()
+	label      string
 }
 
 func (r hit) has(x, y float64) bool { return x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h }
@@ -66,6 +67,7 @@ type app struct {
 	edit     link.Settings
 	kick     chan struct{}
 	confirm  bool
+	wiz      *wizard // open while setting up a bot
 	gamesErr string
 }
 
@@ -203,8 +205,8 @@ func (a *app) on(x, y, w, h float64, f func()) bool {
 	if y < a.clipTop { // scrolled under the header
 		y, h = a.clipTop, h-(a.clipTop-y)
 	}
-	a.hits = append(a.hits, hit{x, y, w, h, f})
-	return hit{x, y, w, h, nil}.has(a.mx, a.my)
+	a.hits = append(a.hits, hit{x, y, w, h, f, ""})
+	return hit{x, y, w, h, nil, ""}.has(a.mx, a.my)
 }
 
 func (a *app) moved() bool {
@@ -235,6 +237,9 @@ func (a *app) click(x, y float64) {
 }
 
 func (a *app) scrollBy(d float64) {
+	if a.wiz != nil {
+		return
+	}
 	if a.page == pGames && a.mx < side+210 {
 		a.gameRow = max(0, a.gameRow+d)
 		return
@@ -246,6 +251,7 @@ func (a *app) open(p int) { a.page, a.message, a.confirm = p, "", false; a.wake(
 
 func (a *app) key(k int) {
 	switch {
+	case a.wiz != nil:
 	case k >= '1' && k <= '5':
 		a.open(k - '1')
 	case k == 0x25 && a.page == pGames: // left: the session before
@@ -260,6 +266,10 @@ func (a *app) key(k int) {
 func (a *app) draw(c *canvas, w, h float64) {
 	a.hits, a.plots, a.clipTop = a.hits[:0], a.plots[:0], 0
 	c.rect(0, 0, w, h, cPage)
+	if a.wiz != nil {
+		a.drawWizard(c, w, h)
+		return
+	}
 	c.rect(0, 0, side, h, cCard)
 	c.text("PCWatch", 20, 18, side-30, 28, 19, true, cInk, left)
 	for i, p := range pages {
@@ -290,6 +300,13 @@ func (a *app) draw(c *canvas, w, h float64) {
 	c.text(pages[a.page], x, y, 300, 32, 22, true, cInk, left)
 	y += 46
 	y = a.banner(c, x, y, pw)
+	if a.page == pSettings && a.dirty() && !a.busy { // above the scrolling part, so it is always in view
+		c.round(x, y, pw, 48, 8, 0xff1d2c3f)
+		c.text("Not saved yet. Windows will ask for your approval.", x+16, y, pw-240, 48, 13, false, cInk, left)
+		a.button(c, "Save", x+pw-116, y+9, 100, true, a.save)
+		a.button(c, "Undo", x+pw-206, y+9, 80, false, func() { a.edit = *a.saved })
+		y += 62
+	}
 	a.view = h - y
 	c.clip(side, y, w-side, h-y)
 	top := y
@@ -324,8 +341,10 @@ func (a *app) banner(c *canvas, x, y, w float64) float64 {
 	switch {
 	case a.message != "":
 		text = a.message
+	case a.now != nil && link.CompareVersions(a.now.Version, link.Version) > 0:
+		text = "PCWatch was updated. Close this window and open it again."
 	case a.now != nil && a.now.Version != link.Version && hasService():
-		text, button = "The PCWatch service is another version than this window.", "Update"
+		text, button = "The PCWatch service is older than this window.", "Update"
 	case a.now == nil && a.err != "":
 		text, button = "The PCWatch service isn't running, or it's an older version.", "Install or update"
 	case !installed():
@@ -350,6 +369,7 @@ func (a *app) banner(c *canvas, x, y, w float64) float64 {
 
 func (a *app) button(c *canvas, label string, x, y, w float64, main bool, f func()) {
 	over := a.on(x, y, w, 30, f)
+	a.hits[len(a.hits)-1].label = label
 	bg, ink := cHover, cInk
 	if main {
 		bg, ink = 0xff2370cd, 0xffffffff
@@ -621,7 +641,7 @@ func (a *app) drawTrend(c *canvas, g *link.Game, x, y, w, h float64) {
 	cols := []struct {
 		t  string
 		at float64
-	}{{"Session", 16}, {"Length", w * 0.36}, {"GPU avg", w * 0.54}, {"CPU avg", w * 0.68}, {"Peak temp", w * 0.82}}
+	}{{"Session", 16}, {"Length", w * 0.36}, {"GPU avg", w * 0.54}, {"CPU avg", w * 0.66}, {"Peak temp", w * 0.77}, {"Driver", w * 0.89}}
 	for _, k := range cols {
 		c.text(k.t, x+k.at, y+8, w/4, 20, 12, false, cInk2, left)
 	}
@@ -639,7 +659,7 @@ func (a *app) drawTrend(c *canvas, g *link.Game, x, y, w, h float64) {
 		if a.on(x+6, ry, w-12, 28, func() { a.sess, a.data, a.reads = i, nil, nil; a.load() }) {
 			c.round(x+6, ry, w-12, 28, 6, cHover)
 		}
-		for j, t := range []string{s.Start.Local().Format("Mon 2 Jan, 15:04"), duration(s.End.Sub(s.Start)), num(s.GPU, "%"), num(s.CPU, "%"), num(s.PeakTemp, "°C")} {
+		for j, t := range []string{s.Start.Local().Format("Mon 2 Jan, 15:04"), duration(s.End.Sub(s.Start)), num(s.GPU, "%"), num(s.CPU, "%"), num(s.PeakTemp, "°C"), s.Driver} {
 			c.text(t, x+cols[j].at, ry, w/3.2, 28, 13, false, cInk, left)
 		}
 	}
@@ -758,7 +778,7 @@ func (a *app) plot(c *canvas, ch *chart, x, y, w, h float64) {
 			}
 		}
 	}
-	area := hit{px, y, pw, h, nil}
+	area := hit{px, y, pw, h, nil, ""}
 	a.plots = append(a.plots, area)
 	// Both charts of a session follow the mouse together.
 	lo, hi := py, py+ph
@@ -900,13 +920,6 @@ func (a *app) drawSettings(c *canvas, x, y, w float64) float64 {
 		return y + 40
 	}
 	e := &a.edit
-	if a.dirty() && !a.busy {
-		c.round(x, y, w, 48, 8, 0xff1d2c3f)
-		c.text("Not saved yet. Windows will ask for your approval.", x+16, y, w-300, 48, 13, false, cInk, left)
-		a.button(c, "Save", x+w-116, y+9, 100, true, a.save)
-		a.button(c, "Undo", x+w-206, y+9, 80, false, func() { a.edit = *a.saved })
-		y += 62
-	}
 	head := func(s string) { c.text(s, x, y, w, 24, 14, true, cInk, left); y += 32 }
 	head("Telegram commands")
 	a.toggles(c, x, &y, w, []toggle{{"Answer commands", "/status, /load, /shutdown and the others", &e.Commands}})
@@ -924,6 +937,7 @@ func (a *app) drawSettings(c *canvas, x, y, w float64) float64 {
 		{"App crashes", "", &e.AppCrashes},
 		{"Graphics driver errors", "", &e.GPUErrors},
 		{"Blue screens, disk and hardware errors", "", &e.PCErrors},
+		{"New NVIDIA driver", "checked twice a day", &e.DriverNews},
 		{"Weekly summary", "Sunday at 20:00", &e.Weekly},
 	}
 	head("Telegram alerts")
@@ -985,12 +999,13 @@ func (a *app) drawSettings(c *canvas, x, y, w float64) float64 {
 	})
 	y += 52
 	head("More")
-	a.button(c, "Change password", x, y, 160, false, a.password)
+	a.button(c, "Change Telegram bot", x, y, 170, false, func() { a.wiz, a.message = &wizard{}, "" })
+	a.button(c, "Change password", x+180, y, 150, false, a.password)
 	label := "Delete saved charts"
 	if a.confirm {
 		label = "Really delete all charts?"
 	}
-	a.button(c, label, x+170, y, 210, false, func() {
+	a.button(c, label, x+340, y, 190, false, func() {
 		if a.confirm {
 			a.confirm = false
 			a.admin("Charts deleted.", "clear-charts")
@@ -1038,7 +1053,9 @@ func (a *app) toggles(c *canvas, x float64, top *float64, w float64, list []togg
 	a.card(c, x, y, w, float64(len(list))*40+8)
 	y += 4
 	for _, t := range list {
-		if a.on(x, y, w, 40, func() { *t.v = !*t.v }) {
+		over := a.on(x, y, w, 40, func() { *t.v = !*t.v })
+		a.hits[len(a.hits)-1].label = t.name
+		if over {
 			c.rect(x, y, w, 40, 0xff202020)
 		}
 		c.text(t.name, x+16, y, w-90, 40, 13, false, cInk, left)
