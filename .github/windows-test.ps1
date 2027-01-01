@@ -110,6 +110,22 @@ $c = $p.CPU; Start-Sleep 125; $p.Refresh(); $used = $p.CPU - $c; "PEAK working s
 [IO.File]::WriteAllText("$pwd\in.txt", "5`r`ny`r`n0`r`n"); cmd /c "pcwatch.exe < in.txt" | Select-String 'Uninstalled|ERROR'
 "desktop left over: $(Test-Path "$env:ProgramFiles\PCWatch") $(Test-Path "$env:PUBLIC\Desktop\PCWatch.lnk")"
 "left over: data=$(Test-Path $data) service=$([bool](Get-Service PCWatch -ErrorAction SilentlyContinue))"
-'--- telegram'; Get-Content tg.log -Encoding UTF8
+"--- first install"
+New-Item -ItemType Directory -Force $data | Out-Null
+[IO.File]::WriteAllText("$data\config.json", '{"api_base":"http://127.0.0.1:8099"}')
+Start-Process '.\PCWatch Desktop.exe'; Start-Sleep 6; Front
+Press 'token=555555555:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC' 2
+Press 'Continue' 3
+[IO.File]::WriteAllText("$pwd\cmd.tmp", 'hello'); Move-Item cmd.tmp cmd.txt -Force; Start-Sleep 4
+Press "Yes, that's me" 2
+Press 'password=new user pass' 1; Press 'again=new user pass' 1; Press 'Continue' 4
+Press 'Skip' 2
+Press 'Install' 20; Shot 'done'
+$c = Conf; "installed: service $((Get-Service PCWatch).Status), token $($c.bot_token -like '555555555:*'), password hashed $($c.password_hash -like 'pbkdf2*'), shortcut $(Test-Path "$env:PUBLIC\Desktop\PCWatch.lnk")"
+icacls $data
+Stop-Process -Name 'PCWatch Desktop'
+Say '/status'; Say 'new user pass'
+'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-done.png"), 'InsertLineBreaks'); 'IMG-END'
+'--- telegram' ; Get-Content tg.log -Encoding UTF8
 if ($bad) { exit 1 }
 exit 0

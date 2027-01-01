@@ -58,5 +58,65 @@ Start-Process 'C:\Games\Test Game\bin\game.exe' -ArgumentList '-n 12 127.0.0.1' 
 "game alerts off: telegram got $(@(Select-String -Path tg.log -Pattern 'Opened: Test Game').Count - $n0), app lists it: $((Ask '{"get":"alerts"}') -match 'Opened: Test Game","trouble":false}(,\{[^}]*\})?\]')"
 "service log: $(Select-String -Path "$env:ProgramData\PCWatch\pcwatch.log" -Pattern 'switched off' -Encoding UTF8 | Select-Object -Last 1 -ExpandProperty Line)"
 & $pw clear-charts; "charts left: $(@(Get-ChildItem "$env:ProgramData\PCWatch\sessions\*.pcw").Count)"
+
+function Press($t, $wait = 3) {
+  Remove-Item "$env:TEMP\pcw-clicked.txt" -ErrorAction SilentlyContinue
+  [IO.File]::WriteAllText("$env:TEMP\pcw-x", $t); Move-Item "$env:TEMP\pcw-x" "$env:TEMP\pcw-click.txt" -Force
+  Start-Sleep $wait; "  [$t] $(Get-Content "$env:TEMP\pcw-clicked.txt" -ErrorAction SilentlyContinue)"
+}
+function Shot($name, $ww = 1000, $hh = 720) {
+  $bmp = New-Object Drawing.Bitmap $ww, $hh; $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$pwd\gui-$name.png"); $g.Dispose(); $bmp.Dispose()
+}
+function Front { $script:w = [U]::FindWindow('PCWatchDesktop', 'PCWatch'); [U]::SetWindowPos($script:w, [IntPtr](-1), 0, 0, 1000, 720, 0x40) | Out-Null; Start-Sleep 1 }
+function Key($k) { [U]::PostMessage($script:w, 0x100, [IntPtr](0x30 + $k), [IntPtr]0) | Out-Null; Start-Sleep 3 }
+function Wheel($n) { 1..$n | ForEach-Object { [U]::PostMessage($script:w, 0x20A, [IntPtr](-7864320), [IntPtr]0) | Out-Null }; Start-Sleep 1 }
+function Conf { Get-Content $conf -Raw | ConvertFrom-Json }
+
+"--- save button"
+Start-Process "$env:PUBLIC\Desktop\PCWatch.lnk"; Start-Sleep 6; Front; Key 5; Wheel 4
+"before: weekly $((Conf).weekly_summary)"
+Press 'Weekly summary' 2; Shot 'save'
+Press 'Save' 6
+"after: weekly $((Conf).weekly_summary)"
+
+"--- change bot"
+Wheel 40
+Press 'Change Telegram bot' 2
+Press 'token=987654321:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB' 2
+Press 'Continue' 3
+[IO.File]::WriteAllText("$pwd\cmd.tmp", 'hello'); Move-Item cmd.tmp cmd.txt -Force; Start-Sleep 4
+Press "Yes, that's me" 2
+Press 'Switch' 12; Shot 'bot'
+$c = Conf; "token is new: $($c.bot_token -like '987654321:*'), chat $($c.chat_id), password kept $($c.password_hash -eq $before.password_hash), service $((Get-Service PCWatch).Status)"
+"setup files left in temp: $(@(Get-ChildItem "$env:TEMP\pcwatch-setup-*").Count)"
+Stop-Process -Name 'PCWatch Desktop'
+
+"--- new commands"
+$reg = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0019'
+New-Item $reg -Force | Out-Null
+Set-ItemProperty $reg ProviderName 'NVIDIA'; Set-ItemProperty $reg DriverDesc 'NVIDIA GeForce RTX 4060 Ti'; Set-ItemProperty $reg DriverVersion '32.0.15.6109'
+Start-Sleep 15
+Say '/status'; Say 'correct horse'
+Say '/driver'; Start-Sleep 12
+Say '/net'; Start-Sleep 20
+Remove-Item $reg -Recurse
+
+"--- update"
+Say '/update'; Say 'YES'; Start-Sleep 30
+"version now: $((Ask '{"get":"now"}') -match '"version":"9.9.9"'), service $((Get-Service PCWatch).Status), update.exe left: $(Test-Path "$env:ProgramData\PCWatch\update.exe"), same settings: $((Conf).bot_token -eq $c.bot_token)"
+$vs = Get-Process pcwatch; "after update: working set $([math]::Round($vs.WorkingSet64/1MB,1)) MB, peak $([math]::Round($vs.PeakWorkingSet64/1MB,1)) MB"
+Get-Content tg.log -Encoding UTF8 | Select-Object -Last 45 | ForEach-Object { "  tg| $_" }
+
+"--- signing tool"
+$env:APPDATA_OLD = $env:APPDATA; 'test' | Set-Content t.exe
+[IO.File]::WriteAllText("$pwd\in.txt", "$pwd\t.exe`r`n2.2.0`r`n`r`n"); cmd.exe /c "sign.exe < in.txt" | Select-String 'Done|ERROR'
+"sig: $(Get-Content t.exe.sig)"
+
+"--- sample pictures"
+Start-Process .\demo\demo.exe; Start-Sleep 8; Front; Key 2; Start-Sleep 3
+[U]::SetWindowPos($script:w, [IntPtr](-1), 0, 0, 1016, 740, 0x40) | Out-Null
+[Windows.Forms.Cursor]::Position = New-Object Drawing.Point 760, 330; Start-Sleep 2; Shot 'games' 1016 740
+Key 5; [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 100, 500; Start-Sleep 1; Shot 'settings' 1016 740
+Stop-Process -Name demo
 "--- desktop end"
-foreach ($k in 1..5) { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }
+foreach ($k in 'save', 'bot', 'games', 'settings') { 'IMG-BEGIN'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\gui-$k.png"), 'InsertLineBreaks'); 'IMG-END' }

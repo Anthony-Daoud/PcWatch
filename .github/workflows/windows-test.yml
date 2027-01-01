@@ -7,13 +7,21 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test ./... ; go build -trimpath -ldflags="-s -w" -o pcwatch.exe .
       - shell: bash
-        run: ./build.sh .
+        run: |
+          KEY=$(cd .github/testsign && go run .)
+          L="-X main.updateKey=$KEY -X main.releasesURL=http://127.0.0.1:8099/releases -X main.assetPrefix=http://127.0.0.1:8099/"
+          mkdir -p files demo
+          TAGS=ci LDFLAGS="$L -X pcwatch/internal/link.Version=9.9.9" ./build.sh files && mv "files/PCWatch Desktop.exe" files/new.exe
+          go run ./.github/testsign files/new.exe 9.9.9
+          TAGS=ci LDFLAGS="$L" ./build.sh .
+          go build -tags demo -ldflags="-H windowsgui" -o demo/demo.exe ./desktop
+          go build -o sign.exe ./sign
       - shell: powershell
         run: ./.github/windows-test.ps1
