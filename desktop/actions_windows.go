@@ -35,6 +35,12 @@ func installed() bool {
 	return err != nil || !hasService() || strings.EqualFold(filepath.Dir(me), programDir())
 }
 
+// serviceThere is true once PCWatch is installed, running or not.
+func serviceThere() bool {
+	_, err := os.Stat(filepath.Join(programDir(), "pcwatch.exe"))
+	return err == nil
+}
+
 var errDeclined = errors.New("cancelled")
 
 // elevated starts a program as administrator, after Windows asks, and waits for it.
@@ -92,7 +98,9 @@ func (a *app) work(done string, f func() error) {
 			} else if err != nil {
 				a.message = "Sorry, " + err.Error() + "."
 			}
-			a.saved, a.games = nil, nil
+			if err == nil { // after a cancel or an error, your changes stay so you can try again
+				a.saved, a.games = nil, nil
+			}
 			page := a.page
 			go a.fetch(page)
 			a.wake()
@@ -132,8 +140,14 @@ func (a *app) install() {
 
 // runInstall is the part with administrator rights. The service comes from inside this very
 // file, and is written straight to Program Files, where other programs can't swap it.
-func runInstall() error {
+func runInstall(setup []string) error {
 	dir := programDir()
+	task := []string{"update"}
+	if len(setup) == 2 {
+		task = append([]string{"setup-from"}, setup...)
+	} else if _, err := os.Stat(filepath.Join(os.Getenv("ProgramData"), "PCWatch", "config.json")); err != nil {
+		return errors.New("PCWatch isn't set up yet. Open this app normally and follow the steps")
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -142,18 +156,11 @@ func runInstall() error {
 		return err
 	}
 	defer os.Remove(fresh)
-	task := "update"
-	if _, err := os.Stat(filepath.Join(os.Getenv("ProgramData"), "PCWatch", "config.json")); err != nil {
-		task = "setup" // first time: ask for the bot token, games and password
-	}
-	cmd := exec.Command(fresh, task)
-	if task == "setup" {
-		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
-	} else {
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	}
+	cmd := exec.Command(fresh, task...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		l := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return errors.New(strings.TrimSpace(l[len(l)-1]))
 	}
 	me, err := os.Executable()
 	if err != nil {
@@ -184,6 +191,7 @@ func runInstall() error {
 	return nil
 }
 
+//go:uintptrescapes
 func comCall(obj uintptr, method int, a ...uintptr) error {
 	vt := *(*uintptr)(ptr(obj))
 	fn := *(*uintptr)(ptr(vt + uintptr(method)*unsafe.Sizeof(vt)))
@@ -216,10 +224,11 @@ func shortcut(target, link string) error {
 		}())
 }
 
+var folderName [260]uint16 // Windows writes here while the dialog is open
+
 func pickFolder(owner uintptr) string {
 	windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
 	shell := windows.NewLazySystemDLL("shell32.dll")
-	var name [260]uint16
 	bi := struct {
 		Owner, Root uintptr
 		Name, Title uintptr
@@ -228,7 +237,7 @@ func pickFolder(owner uintptr) string {
 		Fn, Param   uintptr
 		Image       int32
 		_           uint32
-	}{Owner: owner, Name: uintptr(unsafe.Pointer(&name[0])), Title: wstr("Choose the folder that contains your games. Each subfolder counts as one game."), Flags: 0x41}
+	}{Owner: owner, Name: uintptr(unsafe.Pointer(&folderName[0])), Title: wstr("Choose the folder that contains your games. Each subfolder counts as one game."), Flags: 0x41}
 	id, _, _ := shell.NewProc("SHBrowseForFolderW").Call(uintptr(unsafe.Pointer(&bi)))
 	if id == 0 {
 		return ""
@@ -240,8 +249,8 @@ func pickFolder(owner uintptr) string {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "install" && hasService() {
-		if err := runInstall(); err != nil {
+	if len(os.Args) >= 2 && os.Args[1] == "install" && hasService() {
+		if err := runInstall(os.Args[2:]); err != nil {
 			if os.Getenv("PCWATCH_QUIET") == "" {
 				messageBox("PCWatch could not be installed: " + err.Error())
 			} else {
@@ -254,6 +263,9 @@ func main() {
 	a := newApp(link.Ask)
 	if demo != nil {
 		a.ask = demo
+	}
+	if demo == nil && hasService() && !serviceThere() {
+		a.wiz = &wizard{first: true}
 	}
 	openWindow(a)
 }

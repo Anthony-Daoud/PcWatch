@@ -27,6 +27,8 @@ type Actions struct {
 	Summary                  func() string
 	FindKill                 func(query string) (hits []target, near []string, err error)
 	Kill                     func(query string) (closed, failed int)
+	Driver, Net              func(ctx context.Context) string
+	FindUpdate               func(ctx context.Context) (version string, start func(context.Context) error, err error)
 	Screenshot               func() ([][]byte, error) // one JPEG per monitor
 }
 
@@ -88,6 +90,8 @@ var menuCommands = [][2]string{
 	{"games", "Games open now"},
 	{"playtime", "Hours per game, e.g. /playtime 30"},
 	{"perf", "How hard a game works the PC, e.g. /perf hades"},
+	{"driver", "NVIDIA driver: installed, latest, before and after"},
+	{"net", "Ping and speed test, uses up to 56 MB"},
 	{"week", "Your last 7 days"},
 	{"kill", "Close a frozen program or game, e.g. /kill chrome"},
 	{"mute", "Pause alerts, e.g. /mute 2h"},
@@ -97,6 +101,7 @@ var menuCommands = [][2]string{
 	{"shutdown", "Shut down, e.g. /shutdown 30 for minutes"},
 	{"restart", "Restart, e.g. /restart 10 for minutes"},
 	{"cancel", "Cancel a pending shutdown or restart"},
+	{"update", "Install a new version of PCWatch"},
 	{"logout", "Lock commands now, before the 30 minutes end"},
 }
 
@@ -188,7 +193,39 @@ func (b *Bot) handle(ctx context.Context, u update, now time.Time) {
 
 // exec runs an allowed command and answers it.
 func (b *Bot) exec(ctx context.Context, text string) {
-	if cmd, _, _ := strings.Cut(strings.ToLower(strings.Fields(text)[0]), "@"); cmd != "/screenshot" {
+	cmd, _, _ := strings.Cut(strings.ToLower(strings.Fields(text)[0]), "@")
+	switch cmd {
+	case "/screenshot":
+	case "/driver": // asks the internet, so it must not hold up other commands
+		logf("command: /driver")
+		go func() { b.reply(ctx, b.act.Driver(ctx), nil) }()
+		return
+	case "/net":
+		logf("command: /net")
+		b.reply(ctx, "Testing, this takes up to 20 seconds...", nil)
+		go func() { b.reply(ctx, b.act.Net(ctx), nil) }()
+		return
+	case "/update":
+		logf("command: /update")
+		version, start, err := b.act.FindUpdate(ctx)
+		switch {
+		case err != nil:
+			b.reply(ctx, "❌ "+err.Error(), nil)
+		case version == "":
+			b.reply(ctx, "You have the latest version.", nil)
+		default:
+			q, buttons := b.askFirst("Install version "+version+"? PCWatch restarts, and then asks for your password again.", "Install it", b.now(), func() string {
+				go func() {
+					if err := start(ctx); err != nil {
+						b.reply(ctx, "❌ Update failed: "+err.Error(), nil)
+					}
+				}()
+				return "⬇️ Downloading version " + version + ". You'll get a message when it's installed."
+			})
+			b.reply(ctx, q, buttons)
+		}
+		return
+	default:
 		answer, buttons := b.run(text, b.now())
 		b.reply(ctx, answer, buttons)
 		return

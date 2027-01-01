@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"pcwatch/internal/link"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -332,6 +333,8 @@ var adminTasks = map[string]func() error{
 		}
 		return err
 	},
+	"setup-from": func() error { return fromWindow(true) },
+	"bot":        func() error { return fromWindow(false) },
 	"clear-charts": func() error {
 		files, err := filepath.Glob(filepath.Join(dataDir, "sessions", "*.pcw"))
 		for _, f := range files {
@@ -339,6 +342,58 @@ var adminTasks = map[string]func() error{
 		}
 		return err
 	},
+}
+
+// fromWindow takes the bot, and at first also the password and games, from the desktop window.
+// Nothing is replaced until the new bot has delivered a message.
+func fromWindow(first bool) error {
+	if len(os.Args) != 4 {
+		return errors.New("no setup given")
+	}
+	s, err := link.ReadSetup(os.Args[2], os.Args[3])
+	if err != nil {
+		return err
+	}
+	if err := secureDir(dataDir); err != nil {
+		return err
+	}
+	c, err := loadConfig(cfgFile)
+	if err != nil && (!first || errors.Is(err, errBadConfig)) {
+		return err
+	}
+	c.BotToken, c.ChatID = s.BotToken, s.ChatID
+	if first {
+		if s.Password == "" {
+			return errors.New("the password is missing")
+		}
+		c.Password = s.Password
+		if len(s.GameFolders) > 0 {
+			c.GameFolders = s.GameFolders
+		}
+	}
+	if err := sendTest(c); err != nil {
+		return err
+	}
+	if err := writeJSON(cfgFile, c); err != nil {
+		return err
+	}
+	if first {
+		return install(true)
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	sv, err := m.OpenService(svcName)
+	if err != nil {
+		return err
+	}
+	defer sv.Close()
+	if err := stopService(sv); err != nil {
+		return err
+	}
+	return sv.Start()
 }
 
 // install asks for what is missing. With quiet it only updates an existing installation.
@@ -484,7 +539,7 @@ func uninstall() error {
 		}
 	}
 	for _, f := range []string{cfgFile, stFile, stFile + ".tmp", cfgFile + ".tmp", logFile, logFile + ".old", instExe,
-		filepath.Join(dataDir, "alerts.json"), filepath.Join(instDir, "pcwatch-new.exe"), filepath.Join(instDir, "PCWatch Desktop.exe")} {
+		filepath.Join(dataDir, "alerts.json"), filepath.Join(dataDir, "update.exe"), filepath.Join(instDir, "pcwatch-new.exe"), filepath.Join(instDir, "PCWatch Desktop.exe")} {
 		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
 			fmt.Println("Could not remove", f, "-", err)
 		}

@@ -11,6 +11,9 @@ var gdip = windows.NewLazySystemDLL("gdiplus.dll")
 
 var gdipProcs = map[string]*windows.LazyProc{}
 
+// gp keeps addresses in its arguments valid until GDI+ is done with them.
+//
+//go:uintptrescapes
 func gp(name string, a ...uintptr) uintptr {
 	p := gdipProcs[name]
 	if p == nil {

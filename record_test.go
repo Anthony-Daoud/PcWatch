@@ -17,7 +17,7 @@ func TestRecorder(t *testing.T) {
 	s := sample{cpu: 40, ramUsed: 10, ramTotal: 16, hasGPU: true, gpu: 90, temp: 65, vramUsed: 6, vramTotal: 8}
 	temps := []link.Temp{{Name: "SSD A", C: 38}}
 	at := func(sec int, titles ...string) {
-		if err := r.add(titles, s, temps, t0.Add(time.Duration(sec)*time.Second)); err != nil {
+		if err := r.add(titles, s, temps, "566.36", t0.Add(time.Duration(sec)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -37,11 +37,11 @@ func TestRecorder(t *testing.T) {
 		t.Fatal(n, l)
 	}
 	x, err := link.Load(r.dir, l[0].ID)
-	if err != nil || x.Temps[0] != "SSD A" || x.VRAMTotal != 8 {
+	if err != nil || x.Info.Driver != "566.36" || x.Temps[0] != "SSD A" || x.VRAMTotal != 8 {
 		t.Error(x.Header, err)
 	}
 	os.RemoveAll(r.dir) // charts cleared while playing
-	r.add([]string{"A"}, s, temps, t0.Add(220*time.Second))
+	r.add([]string{"A"}, s, temps, "566.36", t0.Add(220*time.Second))
 	at(230, "A")
 	if len(link.List(r.dir)) != 1 {
 		t.Error("must start again after clearing")

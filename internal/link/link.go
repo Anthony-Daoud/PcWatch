@@ -16,7 +16,7 @@ import (
 )
 
 // Version must be raised with every release, so the window can offer to update the service.
-const Version = "2.1.0"
+var Version = "2.2.0"
 
 const PipeName = `\\.\pipe\PCWatch`
 
@@ -95,6 +95,7 @@ type Settings struct {
 	Power         bool     `json:"notify_power"`
 	GameAlerts    bool     `json:"notify_games"`
 	WrongPassword bool     `json:"notify_wrong_password"`
+	DriverNews    bool     `json:"notify_driver"`
 	LowStorage    bool     `json:"notify_low_storage"`
 	Heat          bool     `json:"notify_heat"`
 	GPUErrors     bool     `json:"notify_gpu_errors"`
@@ -149,6 +150,7 @@ type Reading struct {
 
 type Header struct {
 	Game      string   `json:"game"`
+	Driver    string   `json:"driver,omitempty"`
 	RAMTotal  float64  `json:"ram_total"`
 	VRAMTotal float64  `json:"vram_total"`
 	Temps     []string `json:"temps"` // drive names
@@ -165,6 +167,7 @@ type Session struct {
 type Info struct {
 	ID       string    `json:"id"`
 	Game     string    `json:"game"`
+	Driver   string    `json:"driver,omitempty"`
 	Start    time.Time `json:"start"`
 	End      time.Time `json:"end"`
 	N        int       `json:"n"`
@@ -246,7 +249,7 @@ func Load(dir, id string) (Session, error) {
 		return s, errors.New("damaged session")
 	}
 	s.Raw = b[n:]
-	s.Info = Info{ID: id, Game: s.Game, GPU: -1, CPU: -1, GPUTemp: -1, PeakTemp: -1}
+	s.Info = Info{ID: id, Game: s.Game, Driver: s.Driver, GPU: -1, CPU: -1, GPUTemp: -1, PeakTemp: -1}
 	rs := Decode(s.Raw)
 	if s.Info.N = len(rs); len(rs) == 0 {
 		return s, errors.New("empty session")

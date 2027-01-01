@@ -32,7 +32,7 @@ type openSession struct {
 	seen time.Time
 }
 
-func (r *recorder) add(titles []string, s sample, temps []link.Temp, now time.Time) error {
+func (r *recorder) add(titles []string, s sample, temps []link.Temp, driver string, now time.Time) error {
 	if r.open == nil {
 		r.open = map[string]*openSession{}
 	}
@@ -62,7 +62,7 @@ func (r *recorder) add(titles []string, s sample, temps []link.Temp, now time.Ti
 			h := fnv.New32a()
 			h.Write([]byte(t))
 			p, err := link.Create(r.dir, fmt.Sprintf("%d-%08x", now.Unix(), h.Sum32()),
-				link.Header{Game: t, RAMTotal: s.ramTotal, VRAMTotal: s.vramTotal, Temps: names})
+				link.Header{Game: t, Driver: driver, RAMTotal: s.ramTotal, VRAMTotal: s.vramTotal, Temps: names})
 			if err != nil {
 				return err
 			}

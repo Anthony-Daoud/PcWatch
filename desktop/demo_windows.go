@@ -23,7 +23,7 @@ func init() {
 	for s := 0; s < 14; s++ {
 		start := now.AddDate(0, 0, -s*2).Add(-3 * time.Hour)
 		id := time.Time.Unix(start)
-		p, _ := link.Create(dir, itoa(id)+"-00000001", link.Header{Game: "No Man's Sky", RAMTotal: 15.8, VRAMTotal: 8, Temps: []string{"KINGSTON SA400S37960G", "KINGSTON SNV2S500G"}})
+		p, _ := link.Create(dir, itoa(id)+"-00000001", link.Header{Game: "No Man's Sky", Driver: []string{"566.36", "561.09"}[s/8], RAMTotal: 15.8, VRAMTotal: 8, Temps: []string{"KINGSTON SA400S37960G", "KINGSTON SNV2S500G"}})
 		for i := 0; i < 1000; i++ {
 			t := start.Add(time.Duration(i) * 10 * time.Second)
 			if i > 600 && i < 660 {
@@ -57,7 +57,7 @@ func init() {
 		case "alerts":
 			v = []link.Alert{{At: now.Add(-30 * time.Hour), Text: "PC is on"}, {At: now.Add(-2 * time.Hour), Text: "Opened: No Man's Sky"}, {At: now.Add(-85 * time.Minute), Text: "Graphics driver crashed and recovered (nvlddmkm).", Trouble: true}, {At: now, Text: "Download finished: big-game.zip (12.4 GB)"}}
 		case "settings":
-			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, Power: true, GameAlerts: true, WrongPassword: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
+			v = link.Settings{GameFolders: []string{`D:\Games`, `E:\More Games`}, Commands: true, Power: true, GameAlerts: true, WrongPassword: true, DriverNews: true, LowStorage: true, Heat: true, GPUErrors: true, PCErrors: true, Logins: true, AppCrashes: true, Downloads: true, DriveHealth: true, Weekly: true, DownloadMinMB: 100, GPUHot: 85, SSDHot: 70, LowDiskGB: 20}
 		}
 		b, _ := json.Marshal(v)
 		return json.Unmarshal(b, out)
