@@ -224,3 +224,9 @@ func TestSlowCommandsAnswerLater(t *testing.T) {
 		t.Fatal("cancelled before it was done:", err)
 	}
 }
+
+func TestReleaseKeyIsUsable(t *testing.T) {
+	if b, err := base64.StdEncoding.DecodeString(updateKey); err != nil || len(b) != ed25519.PublicKeySize {
+		t.Fatal("updateKey is not a public key:", err)
+	}
+}

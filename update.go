@@ -16,7 +16,7 @@ import (
 // updateKey is the public half of the key that signs releases (see sign/). /update installs
 // nothing unless it's set and the signature fits. Everyone may know it; only its private half
 // can make a valid update.
-var updateKey = ""
+var updateKey = "xU54vCUgJVNjY0CVP4x9tPTAWDB2UP1YCtXZCbp0S+s="
 
 // Variables only so that the test build can point them at its own server.
 var (
